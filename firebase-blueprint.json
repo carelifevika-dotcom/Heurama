@@ -1,0 +1,687 @@
+{
+  "entities": {
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized LifeVika administrator or staff privilege record stored outside user-editable profiles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator or staff member."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified email address."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "staff"],
+          "description": "Privileged staff tier."
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Granted LifeVika staff permissions (up to 10)."
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID or email of granting administrator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "email", "role", "permissions", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private student or administrator account profile tied to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "memberNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9]+$",
+          "description": "Unique numeric LifeVika Student ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Full display name used on certificates."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified member email address."
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140,
+          "description": "School or institution name."
+        },
+        "districtName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140,
+          "description": "School district name."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Student contact phone number."
+        },
+        "acceptedTermsAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "ISO timestamp when Terms of Use and Privacy Policy were accepted."
+        },
+        "trackInterest": {
+          "type": "string",
+          "enum": ["healthcare", "business", "computer-science"],
+          "description": "Primary LifeVika program track."
+        },
+        "selectedSections": {
+          "type": "array",
+          "description": "Selected learning sections (1 to 3 tracks)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "staff", "admin"],
+          "description": "Server/admin-controlled account role; new student sign-ups are strictly restricted to student."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "suspended", "deleted"],
+          "description": "Account lifecycle status; admin-enforced."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional student learning bio."
+        },
+        "dismissedAnnouncementIds": {
+          "type": "array",
+          "description": "IDs of dismissed announcements (up to 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "memberNumber",
+        "name",
+        "email",
+        "trackInterest",
+        "selectedSections",
+        "role",
+        "accountStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CourseEnrollment": {
+      "title": "CourseEnrollment",
+      "description": "Persistent course progress record tracking completed lessons, completed per-lesson quizzes, and coding tasks.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedLessonIds": {
+          "type": "array",
+          "description": "Lesson IDs completed (max 30)."
+        },
+        "completedLessonQuizIds": {
+          "type": "array",
+          "description": "Lesson IDs whose separate 4-question quizzes were passed at 75%+ (max 30)."
+        },
+        "completedCodingIds": {
+          "type": "array",
+          "description": "Coding exercise IDs completed (max 30)."
+        },
+        "enrolledAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastAccessedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "courseId",
+        "completedLessonIds",
+        "completedLessonQuizIds",
+        "completedCodingIds",
+        "enrolledAt",
+        "lastAccessedAt"
+      ]
+    },
+    "QuizAttemptRecord": {
+      "title": "QuizAttemptRecord",
+      "description": "Immutable quiz submission record covering both per-lesson quizzes and course mastery assessments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["course", "lesson"]
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "lessonTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "scorePercent": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "invalidated": {
+          "type": "boolean"
+        },
+        "invalidationReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "breakdown": {
+          "type": "array",
+          "description": "Question-by-question review breakdown (up to 25 items)."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "quizId",
+        "courseId",
+        "scope",
+        "scorePercent",
+        "correctCount",
+        "totalCount",
+        "passed",
+        "invalidated",
+        "submittedAt"
+      ]
+    },
+    "QuizLockStatus": {
+      "title": "QuizLockStatus",
+      "description": "Permanent academic-integrity lock record. Students cannot unlock or delete lock records; only administrators can restore access.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["course", "lesson"]
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "lessonTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "lockCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["locked", "unlocked"]
+        },
+        "lockedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unlockedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unlockedBy": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "unlockNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "permanentlyRetained": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "quizId",
+        "quizTitle",
+        "courseId",
+        "scope",
+        "reason",
+        "lockCount",
+        "status",
+        "lockedAt",
+        "permanentlyRetained"
+      ]
+    },
+    "CertificateRecord": {
+      "title": "CertificateRecord",
+      "description": "Issued student certificate record synced to Firestore for cross-session persistence and admin governance.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "track": {
+          "type": "string",
+          "enum": ["healthcare", "business", "computer-science"]
+        },
+        "quizScorePercent": {
+          "type": "number"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "certificateScope": {
+          "type": "string",
+          "enum": ["lesson", "course"],
+          "description": "Distinguishes individual per-lesson certificates from full-course certificates."
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Lesson ID when certificateScope is lesson."
+        },
+        "lessonTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Lesson title when certificateScope is lesson."
+        },
+        "revokedReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "memberNumber",
+        "recipientName",
+        "recipientEmail",
+        "courseId",
+        "courseTitle",
+        "track",
+        "quizScorePercent",
+        "issuedAt",
+        "status"
+      ]
+    },
+    "CertificateRegistryEntry": {
+      "title": "CertificateRegistryEntry",
+      "description": "Privacy-preserving public verification status record (zero PII) keyed by exact Certificate ID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "status", "updatedAt"]
+    },
+    "FlashcardReviewRecord": {
+      "title": "FlashcardReviewRecord",
+      "description": "Per-user SM-2 spaced repetition schedule and review interval record for a LifeVika flashcard.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "repetitions": {
+          "type": "number"
+        },
+        "intervalDays": {
+          "type": "number"
+        },
+        "easeFactor": {
+          "type": "number"
+        },
+        "lastQuality": {
+          "type": "string",
+          "enum": ["again", "hard", "good", "easy"]
+        },
+        "lastReviewedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "nextReviewAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "totalReviews": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "cardId",
+        "courseId",
+        "repetitions",
+        "intervalDays",
+        "easeFactor",
+        "lastQuality",
+        "lastReviewedAt",
+        "nextReviewAt",
+        "totalReviews"
+      ]
+    },
+    "AdminAlert": {
+      "title": "AdminAlert",
+      "description": "Real-time administrative alert event written when verified learners trigger locks, earn certificates, submit coding work, contact support, or register.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["quiz-lock", "certificate-issued", "coding-submission", "contact-submission", "member-registered"]
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["info", "success", "warning", "critical"]
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "userId",
+        "actorName",
+        "actorEmail",
+        "title",
+        "detail",
+        "severity",
+        "acknowledged",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Authoritative administrator and staff roles; never self-assignable."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member account profile indexed by Firebase Auth UID."
+    },
+    "/users/{uid}/enrollments/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseEnrollment" },
+      "description": "Per-course lesson and lesson-quiz completion progress."
+    },
+    "/users/{uid}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttemptRecord" },
+      "description": "Immutable quiz attempt transcript for lesson and mastery quizzes."
+    },
+    "/users/{uid}/quizLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/QuizLockStatus" },
+      "description": "Permanent cheating & proctoring lock records; admin-only unlock."
+    },
+    "/users/{uid}/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/CertificateRecord" },
+      "description": "Earned certificate records; admin-controlled revocation."
+    },
+    "/certificateRegistry/{certId}": {
+      "schema": { "$ref": "#/entities/CertificateRegistryEntry" },
+      "description": "Privacy-preserving public certificate status lookup (exact ID get only, zero PII)."
+    },
+    "/users/{uid}/flashcardReviews/{cardId}": {
+      "schema": { "$ref": "#/entities/FlashcardReviewRecord" },
+      "description": "Per-student SM-2 spaced repetition flashcard review intervals and mastery state."
+    },
+    "/adminAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AdminAlert" },
+      "description": "Real-time administrative alerts readable and acknowledgeable strictly by staff and admins."
+    }
+  }
+}

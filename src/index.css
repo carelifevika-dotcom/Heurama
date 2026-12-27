@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --hr-obsidian: #0D0E10;
+    --hr-charcoal: #15171B;
+    --hr-graphite: #1C1E23;
+    --hr-alabaster: #FAF9F7;
+    --hr-limestone: #F2F1EE;
+    --hr-ink: #111214;
+    --hr-brass: #D4B483;
+    --hr-brass-deep: #8C6A36;
+    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--hr-alabaster);
+    color: var(--hr-ink);
+  }
+
+  html.dark {
+    background-color: var(--hr-obsidian);
+    color: #F4F3EF;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Subtle architectural shimmer sweep */
+@keyframes hr-shimmer-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes hr-line-breathe {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.lv-shimmer,
+.hr-shimmer {
+  animation: hr-shimmer-slide 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.hr-breathe {
+  animation: hr-line-breathe 2.4s ease-in-out infinite;
+}
+
+/* Refined custom scrollbar matching obsidian/alabaster surfaces */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 180, 131, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: letter landscape;
+    margin: 0.25in;
+  }
+
+  body:not(.printing-certificate) {
+    display: none !important;
+  }
+
+  body.printing-certificate header,
+  body.printing-certificate footer,
+  body.printing-certificate .no-print {
+    display: none !important;
+  }
+
+  body.printing-certificate .print-certificate-only {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

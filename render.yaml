@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: lifevika
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.18.0
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: LIFEVIKA_DATA_DIR
+        sync: false
+      - key: ADMIN_PASSCODE
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: PREVIEW_MEMBER_EMAIL
+        sync: false
+      - key: PREVIEW_MEMBER_PASSWORD
+        sync: false

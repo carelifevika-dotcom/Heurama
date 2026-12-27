@@ -1,0 +1,517 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Read-only startup connection probe
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'lifevikasupport@gmail.com';
+    }
+
+    function isFullAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isStaffOrAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'staff']
+      );
+    }
+
+    function hasValidStringList(listVal, maxLen) {
+      return listVal is list &&
+        listVal.size() <= maxLen &&
+        (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2: Validation Blueprints (Create & Update)
+    // -------------------------------------------------------------------------
+    function isValidAdminMember(data, targetUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'permissions', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'permissions', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == targetUid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role in ['admin', 'staff'] &&
+        hasValidStringList(data.permissions, 10) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, targetUid) {
+      return data.keys().hasAll([
+          'uid', 'memberNumber', 'name', 'email', 'trackInterest',
+          'selectedSections', 'role', 'accountStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'memberNumber', 'name', 'email', 'schoolName', 'districtName',
+          'phoneNumber', 'acceptedTermsAt', 'trackInterest',
+          'selectedSections', 'role', 'accountStatus', 'bio',
+          'dismissedAnnouncementIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == targetUid && isValidId(data.uid) &&
+        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 16 &&
+        data.memberNumber.matches('^[0-9]+$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 140)) &&
+        (!('districtName' in data) || (data.districtName is string && data.districtName.size() <= 140)) &&
+        (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+        (!('acceptedTermsAt' in data) || (data.acceptedTermsAt is string && data.acceptedTermsAt.size() <= 64)) &&
+        data.trackInterest is string && data.trackInterest in ['healthcare', 'business', 'computer-science'] &&
+        hasValidStringList(data.selectedSections, 3) &&
+        data.selectedSections.size() >= 1 &&
+        data.role is string && data.role in ['student', 'staff', 'admin'] &&
+        data.accountStatus is string && data.accountStatus in ['active', 'suspended', 'deleted'] &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
+        (!('dismissedAnnouncementIds' in data) || hasValidStringList(data.dismissedAnnouncementIds, 50)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnrollment(data, targetUid, targetCourseId) {
+      return data.keys().hasAll([
+          'userId', 'courseId', 'completedLessonIds', 'completedLessonQuizIds',
+          'completedCodingIds', 'enrolledAt', 'lastAccessedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'courseId', 'completedLessonIds', 'completedLessonQuizIds',
+          'completedCodingIds', 'enrolledAt', 'lastAccessedAt'
+        ]) &&
+        data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
+        data.courseId is string && data.courseId == targetCourseId && isValidId(data.courseId) &&
+        hasValidStringList(data.completedLessonIds, 30) &&
+        hasValidStringList(data.completedLessonQuizIds, 30) &&
+        hasValidStringList(data.completedCodingIds, 30) &&
+        data.enrolledAt is timestamp &&
+        data.lastAccessedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, targetUid, targetAttemptId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'quizId', 'courseId', 'scope', 'scorePercent',
+          'correctCount', 'totalCount', 'passed', 'invalidated', 'submittedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'quizId', 'quizTitle', 'courseId', 'scope', 'lessonId', 'lessonTitle',
+          'scorePercent', 'correctCount', 'totalCount', 'passed', 'invalidated',
+          'invalidationReason', 'breakdown', 'submittedAt'
+        ]) &&
+        data.id is string && data.id == targetAttemptId && isValidId(data.id) &&
+        data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
+        data.quizId is string && isValidId(data.quizId) &&
+        (!('quizTitle' in data) || (data.quizTitle is string && data.quizTitle.size() <= 200)) &&
+        data.courseId is string && isValidId(data.courseId) &&
+        data.scope is string && data.scope in ['course', 'lesson'] &&
+        (!('lessonId' in data) || (data.lessonId is string && data.lessonId.size() <= 128)) &&
+        (!('lessonTitle' in data) || (data.lessonTitle is string && data.lessonTitle.size() <= 200)) &&
+        data.scorePercent is number && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+        data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 100 &&
+        data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 100 &&
+        data.passed is bool &&
+        data.invalidated is bool &&
+        (!('invalidationReason' in data) || (data.invalidationReason is string && data.invalidationReason.size() <= 400)) &&
+        (!('breakdown' in data) || (
+          data.breakdown is list &&
+          data.breakdown.size() <= 25 &&
+          (data.breakdown.size() == 0 || data.breakdown[0] is map)
+        )) &&
+        data.submittedAt is timestamp;
+    }
+
+    function isValidQuizLock(data, targetUid, targetLockId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'quizId', 'quizTitle', 'courseId', 'scope',
+          'reason', 'lockCount', 'status', 'lockedAt', 'permanentlyRetained'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'quizId', 'quizTitle', 'courseId', 'scope',
+          'lessonId', 'lessonTitle', 'reason', 'lockCount', 'status',
+          'lockedAt', 'unlockedAt', 'unlockedBy', 'unlockNote', 'permanentlyRetained'
+        ]) &&
+        data.id is string && data.id == targetLockId && isValidId(data.id) &&
+        data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
+        data.quizId is string && isValidId(data.quizId) &&
+        data.quizTitle is string && data.quizTitle.size() >= 1 && data.quizTitle.size() <= 200 &&
+        data.courseId is string && isValidId(data.courseId) &&
+        data.scope is string && data.scope in ['course', 'lesson'] &&
+        (!('lessonId' in data) || (data.lessonId is string && data.lessonId.size() <= 128)) &&
+        (!('lessonTitle' in data) || (data.lessonTitle is string && data.lessonTitle.size() <= 200)) &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 400 &&
+        data.lockCount is number && data.lockCount >= 1 && data.lockCount <= 1000 &&
+        data.status is string && data.status in ['locked', 'unlocked'] &&
+        data.lockedAt is timestamp &&
+        (!('unlockedAt' in data) || data.unlockedAt is timestamp) &&
+        (!('unlockedBy' in data) || (data.unlockedBy is string && data.unlockedBy.size() <= 160)) &&
+        (!('unlockNote' in data) || (data.unlockNote is string && data.unlockNote.size() <= 400)) &&
+        data.permanentlyRetained == true;
+    }
+
+    function isValidCertificate(data, targetUid, targetCertId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'memberNumber', 'recipientName', 'recipientEmail',
+          'courseId', 'courseTitle', 'track', 'quizScorePercent', 'issuedAt', 'status'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'memberNumber', 'recipientName', 'recipientEmail',
+          'courseId', 'courseTitle', 'track', 'quizScorePercent', 'issuedAt',
+          'status', 'certificateScope', 'lessonId', 'lessonTitle', 'revokedReason'
+        ]) &&
+        data.id is string && data.id == targetCertId && isValidId(data.id) &&
+        data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
+        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 16 &&
+        data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 100 &&
+        data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160 &&
+        data.courseId is string && isValidId(data.courseId) &&
+        data.courseTitle is string && data.courseTitle.size() >= 2 && data.courseTitle.size() <= 200 &&
+        data.track is string && data.track in ['healthcare', 'business', 'computer-science'] &&
+        data.quizScorePercent is number && data.quizScorePercent >= 0 && data.quizScorePercent <= 100 &&
+        data.issuedAt is timestamp &&
+        data.status is string && data.status in ['active', 'revoked'] &&
+        (!('certificateScope' in data) || (data.certificateScope is string && data.certificateScope in ['lesson', 'course'])) &&
+        (!('lessonId' in data) || (data.lessonId is string && data.lessonId.size() <= 128)) &&
+        (!('lessonTitle' in data) || (data.lessonTitle is string && data.lessonTitle.size() <= 200)) &&
+        (!('revokedReason' in data) || (data.revokedReason is string && data.revokedReason.size() <= 300));
+    }
+
+    function isValidCertRegistryEntry(data, targetCertId) {
+      return data.keys().hasAll(['id', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'status', 'updatedAt']) &&
+        data.id is string && data.id == targetCertId && isValidId(data.id) &&
+        data.status is string && data.status in ['active', 'revoked'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFlashcardReview(data, targetUid, targetCardId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'cardId', 'courseId', 'repetitions', 'intervalDays',
+          'easeFactor', 'lastQuality', 'lastReviewedAt', 'nextReviewAt', 'totalReviews'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'cardId', 'courseId', 'repetitions', 'intervalDays',
+          'easeFactor', 'lastQuality', 'lastReviewedAt', 'nextReviewAt', 'totalReviews'
+        ]) &&
+        data.id is string && data.id == targetCardId && isValidId(data.id) &&
+        data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
+        data.cardId is string && data.cardId == targetCardId && isValidId(data.cardId) &&
+        data.courseId is string && isValidId(data.courseId) &&
+        data.repetitions is number && data.repetitions >= 0 && data.repetitions <= 1000 &&
+        data.intervalDays is number && data.intervalDays >= 0 && data.intervalDays <= 365 &&
+        data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 3.0 &&
+        data.lastQuality is string && data.lastQuality in ['again', 'hard', 'good', 'easy'] &&
+        data.lastReviewedAt is timestamp &&
+        data.nextReviewAt is timestamp &&
+        data.totalReviews is number && data.totalReviews >= 1 && data.totalReviews <= 10000;
+    }
+
+    function isValidAdminAlert(data, targetAlertId) {
+      return data.keys().hasAll([
+          'id', 'type', 'userId', 'actorName', 'actorEmail',
+          'title', 'detail', 'severity', 'acknowledged', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'userId', 'actorName', 'actorEmail',
+          'title', 'detail', 'severity', 'acknowledged', 'createdAt'
+        ]) &&
+        data.id is string && data.id == targetAlertId && isValidId(data.id) &&
+        data.type is string && data.type in ['quiz-lock', 'certificate-issued', 'coding-submission', 'contact-submission', 'member-registered'] &&
+        data.userId is string && isValidId(data.userId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 400 &&
+        data.severity is string && data.severity in ['info', 'success', 'warning', 'critical'] &&
+        data.acknowledged is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Authoritative Admin / Staff registry (Strictly Full-Admin Managed; never self-assigned)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isFullAdmin());
+      allow list: if isFullAdmin();
+      allow create: if isValidId(uid) &&
+        isFullAdmin() &&
+        isValidAdminMember(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isFullAdmin() &&
+        isValidAdminMember(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'email', 'updatedAt']);
+      allow delete: if isValidId(uid) && isFullAdmin() && uid != request.auth.uid;
+    }
+
+    // Private User Profiles (PII protected; zero self-assignment of roles or status)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isStaffOrAdmin());
+      allow list: if isStaffOrAdmin();
+      allow create: if isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().email == request.auth.token.email &&
+        (
+          incoming().role == 'student' ||
+          (isBootstrapAdmin() && incoming().role == 'admin')
+        ) &&
+        incoming().accountStatus == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isFullAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'accountStatus', 'name', 'schoolName', 'districtName', 'phoneNumber', 'acceptedTermsAt',
+              'trackInterest', 'selectedSections', 'dismissedAnnouncementIds', 'updatedAt'
+            ])
+          ) ||
+          (
+            isStaffOrAdmin() &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountStatus', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(uid) &&
+            existing().accountStatus != 'suspended' &&
+            incoming().role == existing().role &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().email == existing().email &&
+            incoming().memberNumber == existing().memberNumber &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'schoolName', 'districtName', 'phoneNumber', 'acceptedTermsAt',
+              'trackInterest', 'selectedSections', 'bio',
+              'dismissedAnnouncementIds', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      // Per-Course Progress & Lesson Quiz Completion
+      match /enrollments/{courseId} {
+        allow get: if isValidId(uid) && isValidId(courseId) && (isOwner(uid) || isStaffOrAdmin());
+        allow list: if isVerifiedUser() &&
+          ((request.auth.uid == uid && existing().userId == request.auth.uid) || isStaffOrAdmin());
+        allow create: if isValidId(uid) && isValidId(courseId) &&
+          (isOwner(uid) || isFullAdmin()) &&
+          isValidEnrollment(incoming(), uid, courseId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().enrolledAt == request.time &&
+          incoming().lastAccessedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(courseId) &&
+          (isOwner(uid) || isFullAdmin()) &&
+          isValidEnrollment(incoming(), uid, courseId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().userId == existing().userId &&
+          incoming().courseId == existing().courseId &&
+          incoming().enrolledAt == existing().enrolledAt &&
+          incoming().lastAccessedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'completedLessonIds', 'completedLessonQuizIds', 'completedCodingIds', 'lastAccessedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Immutable Quiz Attempts Log (Per-Lesson & Course Mastery Quizzes)
+      match /quizAttempts/{attemptId} {
+        allow get: if isValidId(uid) && isValidId(attemptId) && (isOwner(uid) || isStaffOrAdmin());
+        allow list: if isVerifiedUser() &&
+          ((request.auth.uid == uid && existing().userId == request.auth.uid) || isStaffOrAdmin());
+        allow create: if isValidId(uid) && isValidId(attemptId) &&
+          (isOwner(uid) || isFullAdmin()) &&
+          isValidQuizAttempt(incoming(), uid, attemptId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().submittedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(attemptId) && isBootstrapAdmin();
+      }
+
+      // Academic Integrity Locks (Students can lock; Admin/Staff can unlock; only Bootstrap Admin can clear erroneous test locks)
+      match /quizLocks/{lockId} {
+        allow get: if isValidId(uid) && isValidId(lockId) && (isOwner(uid) || isStaffOrAdmin());
+        allow list: if isVerifiedUser() &&
+          ((request.auth.uid == uid && existing().userId == request.auth.uid) || isStaffOrAdmin());
+        allow create: if isValidId(uid) && isValidId(lockId) &&
+          isValidQuizLock(incoming(), uid, lockId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().lockedAt == request.time &&
+          (
+            isStaffOrAdmin() ||
+            (isOwner(uid) && incoming().status == 'locked' && incoming().lockCount == 1)
+          );
+        allow update: if isValidId(uid) && isValidId(lockId) &&
+          isValidQuizLock(incoming(), uid, lockId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().quizId == existing().quizId &&
+          incoming().courseId == existing().courseId &&
+          incoming().permanentlyRetained == true &&
+          (
+            (
+              isStaffOrAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'unlockedAt', 'unlockedBy', 'unlockNote', 'lockCount', 'lockedAt', 'reason'
+              ])
+            ) ||
+            (
+              isOwner(uid) &&
+              incoming().status == 'locked' &&
+              incoming().lockedAt == request.time &&
+              incoming().lockCount >= existing().lockCount &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'lockedAt', 'lockCount', 'reason'
+              ])
+            )
+          );
+        allow delete: if isValidId(uid) && isValidId(lockId) && isBootstrapAdmin();
+      }
+
+      // Earned Certificates (Owner creates active; Admin revokes/restores)
+      match /certificates/{certId} {
+        allow get: if isValidId(uid) && isValidId(certId) && (isOwner(uid) || isStaffOrAdmin());
+        allow list: if isVerifiedUser() &&
+          ((request.auth.uid == uid && existing().userId == request.auth.uid) || isStaffOrAdmin());
+        allow create: if isValidId(uid) && isValidId(certId) &&
+          isValidCertificate(incoming(), uid, certId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().issuedAt == request.time &&
+          (isFullAdmin() || (isOwner(uid) && incoming().status == 'active'));
+        allow update: if isValidId(uid) && isValidId(certId) &&
+          isStaffOrAdmin() &&
+          isValidCertificate(incoming(), uid, certId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().issuedAt == existing().issuedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedReason']);
+        allow delete: if false;
+      }
+
+      // Spaced Repetition Flashcard Review Schedules (Owner-isolated; verified users only)
+      match /flashcardReviews/{cardId} {
+        allow get: if isValidId(uid) && isValidId(cardId) && (isOwner(uid) || isStaffOrAdmin());
+        allow list: if isVerifiedUser() &&
+          ((request.auth.uid == uid && existing().userId == request.auth.uid) || isStaffOrAdmin());
+        allow create: if isValidId(uid) && isValidId(cardId) &&
+          isOwner(uid) &&
+          isValidFlashcardReview(incoming(), uid, cardId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().lastReviewedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(cardId) &&
+          isOwner(uid) &&
+          isValidFlashcardReview(incoming(), uid, cardId) &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().cardId == existing().cardId &&
+          incoming().courseId == existing().courseId &&
+          incoming().totalReviews >= existing().totalReviews &&
+          incoming().lastReviewedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'repetitions', 'intervalDays', 'easeFactor', 'lastQuality',
+            'lastReviewedAt', 'nextReviewAt', 'totalReviews'
+          ]);
+        allow delete: if false;
+      }
+    }
+
+    // Privacy-preserving public certificate status lookup (exact ID get only; zero PII; no unauthenticated list)
+    match /certificateRegistry/{certId} {
+      allow get: if isValidId(certId);
+      allow list: if isStaffOrAdmin();
+      allow create: if isValidId(certId) &&
+        isVerifiedUser() &&
+        isValidCertRegistryEntry(incoming(), certId) &&
+        incoming().updatedAt == request.time &&
+        (
+          isStaffOrAdmin() ||
+          (
+            incoming().status == 'active' &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)/certificates/$(certId))
+          )
+        );
+      allow update: if isValidId(certId) &&
+        isStaffOrAdmin() &&
+        isValidCertRegistryEntry(incoming(), certId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Real-time Administrative Alert Feed (Verified users emit strictly for themselves; Staff/Admin read & acknowledge)
+    match /adminAlerts/{alertId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create: if isValidId(alertId) &&
+        isVerifiedUser() &&
+        isValidAdminAlert(incoming(), alertId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().actorEmail == request.auth.token.email &&
+        incoming().acknowledged == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(alertId) &&
+        isStaffOrAdmin() &&
+        isValidAdminAlert(incoming(), alertId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
+      allow delete: if isValidId(alertId) && isBootstrapAdmin();
+    }
+  }
+}
