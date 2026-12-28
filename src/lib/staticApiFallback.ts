@@ -30,8 +30,12 @@ import { FLASHCARDS_BANK } from '../data/flashcards';
 import { ApiError } from './apiError';
 import { auth, db } from './firebase';
 import {
+  deleteManualCertificateFromFirestore,
   emitAdminAlertToFirestore,
   fetchDashboardFromFirestore,
+  fetchManualCertificatesFromFirestore,
+  saveManualCertificateToFirestore,
+  setManualCertificateStatusInFirestore,
   syncCertificateStatusToRegistry,
   syncDashboardToFirestore,
   syncFlashcardReviewToFirestore,
@@ -1553,6 +1557,40 @@ async function handleStaticAdminRoutes<T>(
 
   if (method === 'GET' && pathname === '/api/admin/certificates') {
     return { certificates: allCerts } as T;
+  }
+
+  if (method === 'GET' && pathname === '/api/admin/manual-certificates') {
+    const manualCertificates = await fetchManualCertificatesFromFirestore();
+    return { manualCertificates } as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/admin/manual-certificates') {
+    const manualCertificate = await saveManualCertificateToFirestore({
+      id: typeof body.id === 'string' ? body.id : '',
+      recipientName: typeof body.recipientName === 'string' ? body.recipientName : '',
+      recipientEmail: typeof body.recipientEmail === 'string' ? body.recipientEmail : undefined,
+      recipientPhone: typeof body.recipientPhone === 'string' ? body.recipientPhone : undefined,
+      dateIssuedLabel: typeof body.dateIssuedLabel === 'string' ? body.dateIssuedLabel : '',
+      note: typeof body.note === 'string' ? body.note : undefined,
+      status: body.status === 'revoked' ? 'revoked' : 'active',
+    });
+    return { manualCertificate } as T;
+  }
+
+  if (method === 'PATCH' && pathname.startsWith('/api/admin/manual-certificates/') && pathname.endsWith('/status')) {
+    const certId = decodeSlugSafe(pathname.slice('/api/admin/manual-certificates/'.length, -'/status'.length));
+    const status = body.status === 'revoked' ? 'revoked' : 'active';
+    await setManualCertificateStatusInFirestore(certId, status);
+    return { manualCertificate: { id: certId.toUpperCase(), status } } as T;
+  }
+
+  if (method === 'DELETE' && pathname.startsWith('/api/admin/manual-certificates/')) {
+    if (user.role !== 'admin') {
+      throw new ApiError('Only primary administrators can delete stored certificate records.', 403);
+    }
+    const certId = decodeSlugSafe(pathname.slice('/api/admin/manual-certificates/'.length));
+    await deleteManualCertificateFromFirestore(certId);
+    return { deleted: true, id: certId.toUpperCase() } as T;
   }
 
   if (method === 'GET' && pathname === '/api/admin/quiz-locks') {

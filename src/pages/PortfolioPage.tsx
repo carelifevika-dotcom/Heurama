@@ -25,7 +25,7 @@ interface PortfolioCertificate {
   id: string;
   courseTitle: string;
   track: ProgramTrack;
-  quizScorePercent: number;
+  quizScorePercent?: number;
   issuedAt: string;
   scope?: 'course' | 'lesson';
   lessonId?: string | null;
@@ -75,34 +75,6 @@ function displayClass(theme: PortfolioTheme): string {
 
 function monoClass(theme: PortfolioTheme): string {
   return theme.display === 'mono' ? 'font-mono' : 'font-mono';
-}
-
-/** Ten-dot mastery meter — filled dots = score / 10. */
-function ScoreDots({
-  score,
-  filled,
-  empty,
-}: {
-  score: number;
-  filled: string;
-  empty: string;
-}) {
-  const filledCount = Math.max(0, Math.min(10, Math.round(score / 10)));
-  return (
-    <span
-      className="inline-flex items-center gap-1"
-      role="img"
-      aria-label={`Mastery score ${score} percent`}
-    >
-      {Array.from({ length: 10 }, (_, i) => (
-        <span
-          key={i}
-          className="h-2 w-2 rounded-full"
-          style={{ backgroundColor: i < filledCount ? filled : empty }}
-        />
-      ))}
-    </span>
-  );
 }
 
 function SolidButton({
@@ -188,7 +160,7 @@ function Hero({
       style={{ color: theme.ink }}
     >
       <BadgeCheck className="h-4 w-4" style={{ color: theme.accent }} aria-hidden="true" />
-      Verified LifeVika student
+      Verified Heurama student
     </span>
   );
 
@@ -223,7 +195,7 @@ function Hero({
           className="flex flex-wrap items-center justify-between gap-2 border-b-2 pb-3 font-mono text-[11px] font-semibold tracking-[0.25em] uppercase"
           style={{ borderColor: theme.ink, color: theme.muted }}
         >
-          <span>LifeVika Portfolio</span>
+          <span>Heurama Portfolio</span>
           <span>Student ID {data.memberNumber}</span>
           <span>Est. 2026</span>
         </div>
@@ -269,7 +241,7 @@ function Hero({
           className="flex flex-wrap items-center justify-between gap-2 border px-4 py-2.5 font-mono text-[11px] font-semibold tracking-[0.25em] uppercase"
           style={{ borderColor: theme.cardBorder, color: theme.muted }}
         >
-          <span>LifeVika / Portfolio</span>
+          <span>Heurama / Portfolio</span>
           <span>ID {data.memberNumber}</span>
           <span style={{ color: theme.accent }}>● Verified</span>
         </div>
@@ -305,7 +277,7 @@ function Hero({
           className="font-mono text-[11px] font-semibold tracking-[0.4em] uppercase"
           style={{ color: theme.muted }}
         >
-          LifeVika — Portfolio
+          Heurama — Portfolio
         </p>
         <h1
           className={`${display} mt-5 leading-[0.95] font-semibold`}
@@ -313,7 +285,7 @@ function Hero({
         >
           Hi, I&rsquo;m {first}
           <br />
-          <em style={{ color: theme.accent }}>{last || 'a LifeVika student'}</em>
+          <em style={{ color: theme.accent }}>{last || 'a Heurama student'}</em>
         </h1>
         <div
           className="mx-auto mt-7 h-px w-24"
@@ -384,7 +356,7 @@ function Hero({
             className="font-mono text-[11px] font-bold tracking-[0.3em] uppercase"
             style={{ color: theme.accent }}
           >
-            LifeVika Portfolio — {data.memberNumber}
+            Heurama Portfolio — {data.memberNumber}
           </p>
           <h1
             className={`${display} mt-4 leading-[0.85] font-black tracking-tight uppercase`}
@@ -400,7 +372,7 @@ function Hero({
           </p>
           <p className="mt-2 flex items-center gap-1.5 text-sm font-bold text-white/80">
             <BadgeCheck className="h-4 w-4" style={{ color: '#FFC800' }} aria-hidden="true" />
-            Verified LifeVika student
+            Verified Heurama student
           </p>
         </div>
         <div className="mt-7">{actions}</div>
@@ -415,7 +387,7 @@ function Hero({
         className="text-[11px] font-bold tracking-[0.35em] uppercase"
         style={{ color: theme.muted }}
       >
-        Portfolio — LifeVika
+        Portfolio — Heurama
       </p>
       <h1
         className={`${display} mt-6 leading-[0.95] font-bold tracking-tight`}
@@ -442,13 +414,6 @@ function Hero({
 /* ------------------------------------------------------------------ */
 
 function Stats({ theme, data }: { theme: PortfolioTheme; data: PortfolioResponse }) {
-  const avg =
-    data.certificates.length > 0
-      ? Math.round(
-          data.certificates.reduce((sum, c) => sum + c.quizScorePercent, 0) /
-            data.certificates.length,
-        )
-      : null;
   const items: { value: string; label: string }[] = [
     {
       value: String(data.stats.certificatesEarned),
@@ -458,8 +423,11 @@ function Stats({ theme, data }: { theme: PortfolioTheme; data: PortfolioResponse
       value: String(data.stats.coursesCompleted),
       label: data.stats.coursesCompleted === 1 ? 'Course completed' : 'Courses completed',
     },
+    {
+      value: 'Verified',
+      label: 'Credential status',
+    },
   ];
-  if (avg !== null) items.push({ value: `${avg}%`, label: 'Average mastery score' });
 
   if (theme.id === 'mono') {
     return (
@@ -650,9 +618,8 @@ function Certificates({
             No certificates yet
           </h3>
           <p className="mt-2 max-w-md text-sm leading-relaxed" style={{ color: theme.muted }}>
-            {data.name} hasn&apos;t earned a LifeVika certificate yet. Certificates appear
-            here after completing a course — all 20 lessons, all lesson quizzes, the mastery
-            assessment, and administrator-graded coding where required.
+            {data.name} hasn&apos;t earned a Heurama certificate yet. Each lesson unlocks its own
+            separate Verified certificate as soon as its quiz is passed.
           </p>
         </div>
       ) : theme.certStyle === 'cards' ? (
@@ -753,9 +720,9 @@ function CertRow({
           <span className="font-mono">{cert.id}</span>
         </p>
         <div className="mt-3 flex items-center gap-2">
-          <ScoreDots score={cert.quizScorePercent} filled={theme.accent} empty={theme.line} />
-          <span className="text-sm font-bold tabular-nums" style={{ color: theme.ink }}>
-            {cert.quizScorePercent}% mastery
+          <BadgeCheck className="h-4 w-4" style={{ color: theme.accent }} aria-hidden="true" />
+          <span className="text-sm font-bold" style={{ color: theme.ink }}>
+            Verified
           </span>
         </div>
       </div>
@@ -822,9 +789,9 @@ function CertCard({
           Issued {issuedDate} · ID <span className="font-mono">{cert.id}</span>
         </p>
         <div className="mt-4 flex items-center gap-2">
-          <ScoreDots score={cert.quizScorePercent} filled={theme.accent} empty={theme.line} />
-          <span className="text-sm font-bold tabular-nums" style={{ color: theme.ink }}>
-            {cert.quizScorePercent}% mastery
+          <BadgeCheck className="h-4 w-4" style={{ color: theme.accent }} aria-hidden="true" />
+          <span className="text-sm font-bold" style={{ color: theme.ink }}>
+            Verified
           </span>
         </div>
         <div className="mt-5 flex flex-wrap gap-2">
@@ -858,10 +825,10 @@ function CtaBand({ theme, onNavigate }: { theme: PortfolioTheme; onNavigate: (pa
         }`}
         style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}
       >
-        Get your own page on LifeVika
+        Get your own page on Heurama
       </h2>
       <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed" style={{ color: theme.bandMuted }}>
-        Join LifeVika, complete courses, earn verified certificates, and share a portfolio
+        Join Heurama, complete courses, earn verified certificates, and share a portfolio
         page just like this one.
       </p>
       <div className="mt-6 flex justify-center">
@@ -969,7 +936,11 @@ export function PortfolioPage({ memberNumber, onNavigate }: PortfolioPageProps) 
       courseId: '',
       courseTitle: cert.courseTitle,
       track: cert.track,
-      quizScorePercent: cert.quizScorePercent,
+      certificateScope: cert.scope ?? 'course',
+      scope: cert.scope ?? 'course',
+      lessonId: cert.lessonId || undefined,
+      lessonTitle: cert.lessonTitle || undefined,
+      quizScorePercent: 0,
       issuedAt: cert.issuedAt,
       status: 'active',
     };
@@ -1028,7 +999,7 @@ export function PortfolioPage({ memberNumber, onNavigate }: PortfolioPageProps) 
               </h1>
               <p className="mt-2 text-sm leading-6" style={{ color: theme.muted }}>
                 Check the Student ID in the link, or ask the student to share their portfolio link
-                again. Portfolios are public only for active LifeVika students.
+                again. Portfolios are public only for active Heurama students.
               </p>
               <div className="mt-6">
                 <SolidButton theme={theme} onClick={() => onNavigate('/courses')}>

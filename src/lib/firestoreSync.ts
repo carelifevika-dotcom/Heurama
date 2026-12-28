@@ -23,6 +23,7 @@ import type {
   Enrollment,
   FlashcardQuality,
   FlashcardReviewRecord,
+  ManualCertificateRecord,
   ProgramTrack,
   PublicUser,
   QuizAttempt,
@@ -880,7 +881,7 @@ export async function syncCertificateStatusToRegistry(
 export async function verifyCertificateInRegistry(
   certId: string,
 ): Promise<{ found: boolean; active: boolean }> {
-  const cleanId = sanitizeId(certId.trim().replace(/^#+/, '').toUpperCase(), '');
+  const cleanId = sanitizeId(certId.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase(), '');
   if (!cleanId) return { found: false, active: false };
   try {
     const snap = await getDoc(doc(db, 'certificateRegistry', cleanId));
@@ -890,6 +891,160 @@ export async function verifyCertificateInRegistry(
   } catch {
     return { found: false, active: false };
   }
+}
+
+export interface SaveManualCertificateInput {
+  id: string;
+  recipientName: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  dateIssuedLabel: string;
+  note?: string;
+  status: 'active' | 'revoked';
+}
+
+function normalizeManualCertId(raw: string): string {
+  return raw.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+}
+
+export async function fetchManualCertificatesFromFirestore(): Promise<ManualCertificateRecord[]> {
+  if (!auth.currentUser?.emailVerified) return [];
+  const path = 'manualCertificates';
+  try {
+    const snap = await getDocs(collection(db, path));
+    const records: ManualCertificateRecord[] = [];
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const id = typeof data.id === 'string' && data.id ? data.id : d.id;
+      const createdAt =
+        data.createdAt instanceof Timestamp
+          ? data.createdAt.toDate().toISOString()
+          : typeof data.createdAt === 'string'
+            ? data.createdAt
+            : new Date().toISOString();
+      const updatedAt =
+        data.updatedAt instanceof Timestamp
+          ? data.updatedAt.toDate().toISOString()
+          : typeof data.updatedAt === 'string'
+            ? data.updatedAt
+            : createdAt;
+      records.push({
+        id,
+        recipientName: typeof data.recipientName === 'string' ? data.recipientName : '',
+        recipientEmail: typeof data.recipientEmail === 'string' && data.recipientEmail ? data.recipientEmail : undefined,
+        recipientPhone: typeof data.recipientPhone === 'string' && data.recipientPhone ? data.recipientPhone : undefined,
+        dateIssuedLabel: typeof data.dateIssuedLabel === 'string' ? data.dateIssuedLabel : '',
+        note: typeof data.note === 'string' && data.note ? data.note : undefined,
+        status: data.status === 'revoked' ? 'revoked' : 'active',
+        createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+        createdAt,
+        updatedAt,
+      });
+    }
+    records.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    return records;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function saveManualCertificateToFirestore(
+  input: SaveManualCertificateInput,
+): Promise<ManualCertificateRecord> {
+  const cleanId = normalizeManualCertId(input.id);
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,63}$/.test(cleanId)) {
+    throw new Error('Certificate ID must be 3-64 characters using letters, numbers, hyphens, or underscores.');
+  }
+  const recipientName = input.recipientName.trim().slice(0, 100);
+  const recipientEmail = (input.recipientEmail || '').trim().toLowerCase().slice(0, 160);
+  const recipientPhone = (input.recipientPhone || '').trim().slice(0, 30);
+  const dateIssuedLabel = input.dateIssuedLabel.trim().slice(0, 64);
+  const note = (input.note || '').trim().slice(0, 200);
+  const status: 'active' | 'revoked' = input.status === 'revoked' ? 'revoked' : 'active';
+  const createdBy = (auth.currentUser?.email || 'admin').slice(0, 160);
+
+  const path = `manualCertificates/${cleanId}`;
+  const docRef = doc(db, 'manualCertificates', cleanId);
+  const existing = await getDoc(docRef);
+  const nowIso = new Date().toISOString();
+
+  const payload: Record<string, unknown> = {
+    id: cleanId,
+    recipientName,
+    dateIssuedLabel,
+    status,
+    createdBy,
+    updatedAt: serverTimestamp(),
+  };
+  if (recipientEmail) payload.recipientEmail = recipientEmail;
+  if (recipientPhone) payload.recipientPhone = recipientPhone;
+  if (note) payload.note = note;
+
+  try {
+    if (existing.exists()) {
+      const existingData = existing.data();
+      payload.createdAt = existingData.createdAt || serverTimestamp();
+      payload.createdBy = typeof existingData.createdBy === 'string' && existingData.createdBy ? existingData.createdBy : createdBy;
+      await setDoc(docRef, payload);
+    } else {
+      payload.createdAt = serverTimestamp();
+      await setDoc(docRef, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  await syncCertificateStatusToRegistry(cleanId, status);
+
+  const createdAtIso =
+    existing.exists() && existing.data().createdAt instanceof Timestamp
+      ? (existing.data().createdAt as Timestamp).toDate().toISOString()
+      : nowIso;
+
+  return {
+    id: cleanId,
+    recipientName,
+    ...(recipientEmail ? { recipientEmail } : {}),
+    ...(recipientPhone ? { recipientPhone } : {}),
+    dateIssuedLabel,
+    ...(note ? { note } : {}),
+    status,
+    createdBy: String(payload.createdBy),
+    createdAt: createdAtIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function setManualCertificateStatusInFirestore(
+  certId: string,
+  status: 'active' | 'revoked',
+): Promise<void> {
+  const cleanId = normalizeManualCertId(certId);
+  if (!cleanId) return;
+  const path = `manualCertificates/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'manualCertificates', cleanId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  await syncCertificateStatusToRegistry(cleanId, status);
+}
+
+export async function deleteManualCertificateFromFirestore(certId: string): Promise<void> {
+  const cleanId = normalizeManualCertId(certId);
+  if (!cleanId) return;
+  const path = `manualCertificates/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'manualCertificates', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  // certificateRegistry forbids delete; mark revoked so public checker reports Not Valid.
+  await syncCertificateStatusToRegistry(cleanId, 'revoked').catch(() => {});
 }
 
 export interface FirestoreAdminSnapshot {

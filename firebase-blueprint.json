@@ -644,6 +644,68 @@
         "acknowledged",
         "createdAt"
       ]
+    },
+    "ManualCertificate": {
+      "title": "ManualCertificate",
+      "description": "Private admin/staff-only manually entered certificate records storing recipient details and exact typed issue date. Public verification reads only /certificateRegistry/{certId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9][A-Z0-9_\\-]{2,63}$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "recipientPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "dateIssuedLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "recipientName",
+        "dateIssuedLabel",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -682,6 +744,10 @@
     "/adminAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/AdminAlert" },
       "description": "Real-time administrative alerts readable and acknowledgeable strictly by staff and admins."
+    },
+    "/manualCertificates/{certId}": {
+      "schema": { "$ref": "#/entities/ManualCertificate" },
+      "description": "Private admin/staff-only manually stored certificate IDs and recipient details."
     }
   }
 }

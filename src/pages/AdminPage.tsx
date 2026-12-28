@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Code2,
+  Copy,
   Inbox,
   Lock,
   LogOut,
@@ -34,11 +35,16 @@ import { apiFetch } from '../lib/api';
 import { auth } from '../lib/firebase';
 import {
   acknowledgeAdminAlertInFirestore,
+  deleteManualCertificateFromFirestore,
   fetchFirestoreAdminSnapshot,
+  fetchManualCertificatesFromFirestore,
+  saveManualCertificateToFirestore,
+  setManualCertificateStatusInFirestore,
   subscribeToAdminAlertsFromFirestore,
   syncMemberMutationToFirestore,
   syncQuizLockActionToFirestore,
   syncUserCertificateStatusToFirestore,
+  verifyCertificateInRegistry,
 } from '../lib/firestoreSync';
 import {
   ALL_STAFF_PERMISSIONS,
@@ -52,6 +58,7 @@ import {
   type CodingSubmission,
   type ContactSubmission,
   type Course,
+  type ManualCertificateRecord,
   type ProgramTrack,
   type PublicStaffAccount,
   type PublicUser,
@@ -178,6 +185,26 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [quizzes, setQuizzes] = useState<AdminQuiz[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [manualCertificates, setManualCertificates] = useState<ManualCertificateRecord[]>([]);
+  const [manualCertId, setManualCertId] = useState('');
+  const [manualCertName, setManualCertName] = useState('');
+  const [manualCertEmail, setManualCertEmail] = useState('');
+  const [manualCertPhone, setManualCertPhone] = useState('');
+  const [manualCertDate, setManualCertDate] = useState('');
+  const [manualCertNote, setManualCertNote] = useState('');
+  const [manualCertStatus, setManualCertStatus] = useState<'active' | 'revoked'>('active');
+  const [manualCertBusy, setManualCertBusy] = useState(false);
+  const [manualCertErr, setManualCertErr] = useState<string | null>(null);
+  const [manualCertMsg, setManualCertMsg] = useState<string | null>(null);
+  const [manualCertSearch, setManualCertSearch] = useState('');
+  const [copiedCertId, setCopiedCertId] = useState<string | null>(null);
+  const [adminCheckId, setAdminCheckId] = useState('');
+  const [adminCheckBusy, setAdminCheckBusy] = useState(false);
+  const [adminCheckResult, setAdminCheckResult] = useState<{
+    id: string;
+    valid: boolean;
+    message: string;
+  } | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [contacts, setContacts] = useState<ContactSubmission[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<PublicStaffAccount[]>([]);
@@ -451,6 +478,40 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           apiFetch<{ certificates: Certificate[] }>('/api/admin/certificates', { token }).then((certs) =>
             setCertificates(certs.certificates),
           ),
+        );
+        tasks.push(
+          (async () => {
+            const merged = new Map<string, ManualCertificateRecord>();
+            try {
+              const apiRes = await apiFetch<{ manualCertificates: ManualCertificateRecord[] }>(
+                '/api/admin/manual-certificates',
+                { token },
+              );
+              for (const rec of apiRes.manualCertificates || []) {
+                merged.set(rec.id.toUpperCase(), rec);
+              }
+            } catch {
+              // Ignore API errors when Firestore holds records
+            }
+            if (auth.currentUser?.emailVerified) {
+              try {
+                const fsRecords = await fetchManualCertificatesFromFirestore();
+                for (const rec of fsRecords) {
+                  const key = rec.id.toUpperCase();
+                  const prev = merged.get(key);
+                  if (!prev || Date.parse(rec.updatedAt) >= Date.parse(prev.updatedAt)) {
+                    merged.set(key, rec);
+                  }
+                }
+              } catch {
+                // Keep API results if Firestore is unavailable
+              }
+            }
+            const nextList = Array.from(merged.values()).sort(
+              (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+            );
+            setManualCertificates(nextList);
+          })(),
         );
       }
       if (canSee('announcements')) {
@@ -3304,6 +3365,19 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         {/* Certificates Tab */}
         {tab === 'certificates' && canSee('certificates') && (() => {
           const query = certSearch.trim().toLowerCase();
+          const manualQuery = manualCertSearch.trim().toLowerCase();
+          const filteredManualCertificates = manualCertificates.filter((rec) => {
+            if (certStatusFilter !== 'all' && rec.status !== certStatusFilter) return false;
+            if (!manualQuery) return true;
+            return (
+              rec.id.toLowerCase().includes(manualQuery) ||
+              rec.recipientName.toLowerCase().includes(manualQuery) ||
+              (rec.recipientEmail || '').toLowerCase().includes(manualQuery) ||
+              (rec.recipientPhone || '').toLowerCase().includes(manualQuery) ||
+              rec.dateIssuedLabel.toLowerCase().includes(manualQuery) ||
+              (rec.note || '').toLowerCase().includes(manualQuery)
+            );
+          });
           const filteredCertificates = certificates.filter((cert) => {
             if (certStatusFilter !== 'all' && cert.status !== certStatusFilter) return false;
             if (!query) return true;
@@ -3316,8 +3390,549 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
               (cert.lessonTitle || '').toLowerCase().includes(query)
             );
           });
+
+          const isStaticToken = Boolean(token && token.startsWith('firebase-static-'));
+
+          const handleSaveManualCertificate = async (e: FormEvent) => {
+            e.preventDefault();
+            setManualCertErr(null);
+            setManualCertMsg(null);
+            const normalizedId = manualCertId.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+            if (!/^[A-Z0-9][A-Z0-9_-]{2,63}$/.test(normalizedId)) {
+              setManualCertErr('Certificate ID must be 3-64 characters using letters, numbers, hyphens, or underscores.');
+              return;
+            }
+            if (manualCertName.trim().length < 2) {
+              setManualCertErr('Please enter the recipient name (at least 2 characters).');
+              return;
+            }
+            const trimmedEmail = manualCertEmail.trim().toLowerCase();
+            if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+              setManualCertErr('Please enter a valid email address or leave it blank.');
+              return;
+            }
+            if (!manualCertDate.trim()) {
+              setManualCertErr('Please enter the date issued.');
+              return;
+            }
+
+            setManualCertBusy(true);
+            try {
+              const payload = {
+                id: normalizedId,
+                recipientName: manualCertName.trim(),
+                ...(trimmedEmail ? { recipientEmail: trimmedEmail } : {}),
+                ...(manualCertPhone.trim() ? { recipientPhone: manualCertPhone.trim() } : {}),
+                dateIssuedLabel: manualCertDate.trim(),
+                ...(manualCertNote.trim() ? { note: manualCertNote.trim() } : {}),
+                status: manualCertStatus,
+              };
+
+              let savedRecord: ManualCertificateRecord | null = null;
+              if (!isStaticToken) {
+                const res = await apiFetch<{ manualCertificate: ManualCertificateRecord }>(
+                  '/api/admin/manual-certificates',
+                  { method: 'POST', token, body: payload },
+                );
+                savedRecord = res.manualCertificate;
+              }
+              if (auth.currentUser?.emailVerified) {
+                const fsRecord = await saveManualCertificateToFirestore(payload);
+                savedRecord = fsRecord;
+              } else if (isStaticToken) {
+                const res = await apiFetch<{ manualCertificate: ManualCertificateRecord }>(
+                  '/api/admin/manual-certificates',
+                  { method: 'POST', token, body: payload },
+                );
+                savedRecord = res.manualCertificate;
+              }
+
+              if (savedRecord) {
+                setManualCertificates((prev) => {
+                  const without = prev.filter((item) => item.id.toUpperCase() !== savedRecord!.id.toUpperCase());
+                  return [savedRecord!, ...without];
+                });
+              }
+              setManualCertId('');
+              setManualCertName('');
+              setManualCertEmail('');
+              setManualCertPhone('');
+              setManualCertDate('');
+              setManualCertNote('');
+              setManualCertStatus('active');
+              setManualCertMsg(
+                `Saved ${normalizedId} as ${manualCertStatus === 'active' ? 'Valid' : 'Invalid'} and synced with the public certificate checker.`,
+              );
+              setActionNotice(`Stored certificate ${normalizedId} synced to checker.`);
+            } catch (err) {
+              setManualCertErr(err instanceof Error ? err.message : 'Unable to save certificate ID.');
+            } finally {
+              setManualCertBusy(false);
+            }
+          };
+
+          const handleToggleManualCertStatus = async (rec: ManualCertificateRecord) => {
+            const nextStatus: 'active' | 'revoked' = rec.status === 'active' ? 'revoked' : 'active';
+            setManualCertErr(null);
+            setManualCertMsg(null);
+            try {
+              if (!isStaticToken) {
+                await apiFetch(`/api/admin/manual-certificates/${encodeURIComponent(rec.id)}/status`, {
+                  method: 'PATCH',
+                  token,
+                  body: { status: nextStatus },
+                });
+              }
+              if (auth.currentUser?.emailVerified) {
+                await setManualCertificateStatusInFirestore(rec.id, nextStatus);
+              } else if (isStaticToken) {
+                await apiFetch(`/api/admin/manual-certificates/${encodeURIComponent(rec.id)}/status`, {
+                  method: 'PATCH',
+                  token,
+                  body: { status: nextStatus },
+                });
+              }
+              setManualCertificates((prev) =>
+                prev.map((item) =>
+                  item.id === rec.id
+                    ? { ...item, status: nextStatus, updatedAt: new Date().toISOString() }
+                    : item,
+                ),
+              );
+              setManualCertMsg(
+                `Updated ${rec.id} to ${nextStatus === 'active' ? 'Valid' : 'Invalid'}. Public checker is synced.`,
+              );
+            } catch (err) {
+              setManualCertErr(err instanceof Error ? err.message : 'Unable to update certificate status.');
+            }
+          };
+
+          const handleDeleteManualCert = async (rec: ManualCertificateRecord) => {
+            setManualCertErr(null);
+            setManualCertMsg(null);
+            try {
+              if (!isStaticToken) {
+                await apiFetch(`/api/admin/manual-certificates/${encodeURIComponent(rec.id)}`, {
+                  method: 'DELETE',
+                  token,
+                });
+              }
+              if (auth.currentUser?.emailVerified) {
+                await deleteManualCertificateFromFirestore(rec.id);
+              } else if (isStaticToken) {
+                await apiFetch(`/api/admin/manual-certificates/${encodeURIComponent(rec.id)}`, {
+                  method: 'DELETE',
+                  token,
+                });
+              }
+              setManualCertificates((prev) => prev.filter((item) => item.id !== rec.id));
+              setManualCertMsg(`Removed ${rec.id}. Public checker now shows Certificate Not Valid.`);
+            } catch (err) {
+              setManualCertErr(err instanceof Error ? err.message : 'Unable to delete certificate record.');
+            }
+          };
+
+          const handleAdminQuickCheck = async (e: FormEvent) => {
+            e.preventDefault();
+            const cleaned = adminCheckId.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+            if (!cleaned) return;
+            setAdminCheckBusy(true);
+            setAdminCheckResult(null);
+            try {
+              const res = await apiFetch<{ valid: boolean; found?: boolean; message: string }>(
+                `/api/certificates/verify/${encodeURIComponent(cleaned)}`,
+              );
+              if (!res.valid && !res.found) {
+                const reg = await verifyCertificateInRegistry(cleaned);
+                if (reg.found) {
+                  setAdminCheckResult({
+                    id: cleaned,
+                    valid: reg.active,
+                    message: reg.active ? 'Verified (Public sees: Valid)' : 'Certificate Not Valid (Public sees: Invalid)',
+                  });
+                  return;
+                }
+              }
+              setAdminCheckResult({
+                id: cleaned,
+                valid: Boolean(res.valid),
+                message: res.valid ? 'Verified (Public sees: Valid)' : 'Certificate Not Valid (Public sees: Invalid)',
+              });
+            } catch {
+              const reg = await verifyCertificateInRegistry(cleaned);
+              setAdminCheckResult({
+                id: cleaned,
+                valid: reg.found && reg.active,
+                message:
+                  reg.found && reg.active
+                    ? 'Verified (Public sees: Valid)'
+                    : 'Certificate Not Valid (Public sees: Invalid)',
+              });
+            } finally {
+              setAdminCheckBusy(false);
+            }
+          };
+
+          const handleEditManualCert = (rec: ManualCertificateRecord) => {
+            setManualCertId(rec.id);
+            setManualCertName(rec.recipientName);
+            setManualCertEmail(rec.recipientEmail || '');
+            setManualCertPhone(rec.recipientPhone || '');
+            setManualCertDate(rec.dateIssuedLabel);
+            setManualCertNote(rec.note || '');
+            setManualCertStatus(rec.status);
+            setManualCertErr(null);
+            setManualCertMsg(null);
+          };
+
+          const handleCopyCertId = async (id: string) => {
+            try {
+              await navigator.clipboard.writeText(id);
+              setCopiedCertId(id);
+              window.setTimeout(() => setCopiedCertId(null), 1600);
+            } catch {
+              // ignore clipboard errors
+            }
+          };
+
           return (
-            <div className="mt-8 rounded-xl border border-[#E4E2DC] bg-white p-6 dark:border-white/[0.08] dark:bg-[#15171B]">
+            <div className="mt-8 space-y-6">
+              {/* Store & Validate Certificate ID Form + Quick Checker */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <form
+                  onSubmit={handleSaveManualCertificate}
+                  className="rounded-xl border border-[#E4E2DC] bg-white p-6 lg:col-span-8 dark:border-white/[0.08] dark:bg-[#15171B]"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-[#111214] dark:text-white">
+                        Store &amp; Validate Certificate ID
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        Store certificate IDs and private recipient records. On the public checker, visitors only see whether an ID is Valid or Invalid.
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded border border-[#D4B483]/40 bg-[#D4B483]/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#8C6A36] dark:text-[#D4B483]">
+                      Admin-Only Details
+                    </span>
+                  </div>
+
+                  {manualCertErr && (
+                    <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300">
+                      {manualCertErr}
+                    </div>
+                  )}
+                  {manualCertMsg && (
+                    <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-300">
+                      {manualCertMsg}
+                    </div>
+                  )}
+
+                  <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="manual-cert-id" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Certificate ID <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="manual-cert-id"
+                        type="text"
+                        required
+                        value={manualCertId}
+                        onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
+                        placeholder="e.g. HR-2026-001042"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 font-mono text-xs uppercase text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="manual-cert-status" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Verification Status
+                      </label>
+                      <select
+                        id="manual-cert-status"
+                        value={manualCertStatus}
+                        onChange={(e) => setManualCertStatus(e.target.value as 'active' | 'revoked')}
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      >
+                        <option value="active">Valid (Verified)</option>
+                        <option value="revoked">Invalid (Revoked)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="manual-cert-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Issued To (Full Name) <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="manual-cert-name"
+                        type="text"
+                        required
+                        value={manualCertName}
+                        onChange={(e) => setManualCertName(e.target.value)}
+                        placeholder="Recipient full name"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="manual-cert-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Date Issued <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="manual-cert-date"
+                        type="text"
+                        required
+                        value={manualCertDate}
+                        onChange={(e) => setManualCertDate(e.target.value)}
+                        placeholder="e.g. December 28, 2026"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="manual-cert-email" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Email <span className="font-normal text-slate-400">(Optional)</span>
+                      </label>
+                      <input
+                        id="manual-cert-email"
+                        type="email"
+                        value={manualCertEmail}
+                        onChange={(e) => setManualCertEmail(e.target.value)}
+                        placeholder="recipient@example.com"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="manual-cert-phone" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Phone Number <span className="font-normal text-slate-400">(Optional)</span>
+                      </label>
+                      <input
+                        id="manual-cert-phone"
+                        type="tel"
+                        value={manualCertPhone}
+                        onChange={(e) => setManualCertPhone(e.target.value)}
+                        placeholder="(555) 123-4567"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="manual-cert-note" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Lesson / Course / Internal Note <span className="font-normal text-slate-400">(Optional — Admin Only)</span>
+                      </label>
+                      <input
+                        id="manual-cert-note"
+                        type="text"
+                        value={manualCertNote}
+                        onChange={(e) => setManualCertNote(e.target.value)}
+                        placeholder="Optional reference note"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Date Issued displays exactly as you type it. Saving an existing ID updates that record.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={manualCertBusy}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#111214] px-4 text-xs font-semibold text-white transition hover:bg-[#26282D] disabled:opacity-60 dark:bg-[#D4B483] dark:text-[#0D0E10] dark:hover:bg-[#E2C89F]"
+                    >
+                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                      {manualCertBusy ? 'Saving...' : 'Save & Sync to Checker'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Admin Quick Public Checker Preview */}
+                <form
+                  onSubmit={handleAdminQuickCheck}
+                  className="flex flex-col justify-between rounded-xl border border-[#E4E2DC] bg-white p-6 lg:col-span-4 dark:border-white/[0.08] dark:bg-[#15171B]"
+                >
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#111214] dark:text-white">
+                      Validate Certificate ID
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      Test any Certificate ID to preview exactly what public visitors see on the checker page.
+                    </p>
+                    <div className="mt-4">
+                      <label htmlFor="admin-quick-check-id" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Certificate ID
+                      </label>
+                      <input
+                        id="admin-quick-check-id"
+                        type="text"
+                        required
+                        value={adminCheckId}
+                        onChange={(e) => setAdminCheckId(e.target.value.toUpperCase())}
+                        placeholder="Enter ID to check"
+                        className="mt-1 h-10 w-full rounded-lg border border-[#D4D1C9] bg-white px-3 font-mono text-xs uppercase text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={adminCheckBusy}
+                      className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#8C6A36]/40 bg-[#D4B483]/10 px-4 text-xs font-semibold text-[#8C6A36] transition hover:bg-[#D4B483]/20 disabled:opacity-60 dark:border-[#D4B483]/40 dark:text-[#D4B483]"
+                    >
+                      <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                      {adminCheckBusy ? 'Checking...' : 'Check Public Status'}
+                    </button>
+
+                    {adminCheckResult && (
+                      <div
+                        className={`mt-4 rounded-lg border px-3 py-3 text-xs ${
+                          adminCheckResult.valid
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-300'
+                            : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300'
+                        }`}
+                      >
+                        <div className="font-mono text-[11px] font-semibold">{adminCheckResult.id}</div>
+                        <div className="mt-1 font-semibold">{adminCheckResult.message}</div>
+                      </div>
+                    )}
+                  </div>
+
+                  <p className="mt-4 text-[11px] text-slate-500 dark:text-slate-400">
+                    Public verification never exposes recipient name, email, phone number, or issue date.
+                  </p>
+                </form>
+              </div>
+
+              {/* Stored Certificate IDs Table */}
+              <div className="rounded-xl border border-[#E4E2DC] bg-white p-6 dark:border-white/[0.08] dark:bg-[#15171B]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#111214] dark:text-white">
+                      Stored Certificate IDs ({filteredManualCertificates.length})
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      Private admin registry of manually entered certificate IDs synced with Verify a Certificate.
+                    </p>
+                  </div>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={manualCertSearch}
+                      onChange={(e) => setManualCertSearch(e.target.value)}
+                      placeholder="Search ID, Name, Email, Date..."
+                      aria-label="Search stored certificate IDs"
+                      className="h-9 w-60 rounded-lg border border-[#D4D1C9] bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-[#8C6A36] focus:outline-none dark:border-white/15 dark:bg-[#0D0E10] dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-[#E4E2DC] text-xs text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
+                      <tr>
+                        <th className="py-2.5 pr-4">Certificate ID</th>
+                        <th className="py-2.5 pr-4">Issued To</th>
+                        <th className="py-2.5 pr-4">Email / Phone (Admin Only)</th>
+                        <th className="py-2.5 pr-4">Date Issued</th>
+                        <th className="py-2.5 pr-4">Checker Status</th>
+                        <th className="py-2.5">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E4E2DC]/70 dark:divide-white/[0.08]">
+                      {filteredManualCertificates.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                            {manualCertificates.length === 0
+                              ? 'No stored certificate IDs yet. Use the form above to add and validate your first ID.'
+                              : 'No stored certificate IDs match your search or status filter.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredManualCertificates.map((rec) => (
+                          <tr key={rec.id}>
+                            <td className="py-3 pr-4">
+                              <div className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-[#111214] dark:text-white">
+                                <span>{rec.id}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyCertId(rec.id)}
+                                  title="Copy Certificate ID"
+                                  className="rounded p-1 text-slate-400 hover:bg-[#FAF9F7] hover:text-[#111214] dark:hover:bg-white/10 dark:hover:text-white"
+                                >
+                                  {copiedCertId === rec.id ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4">
+                              <div className="font-medium text-[#111214] dark:text-white">{rec.recipientName}</div>
+                              {rec.note && (
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">{rec.note}</div>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-600 dark:text-slate-300">
+                              {rec.recipientEmail || rec.recipientPhone ? (
+                                <div className="space-y-0.5">
+                                  {rec.recipientEmail && <div>{rec.recipientEmail}</div>}
+                                  {rec.recipientPhone && (
+                                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                      {rec.recipientPhone}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-700 dark:text-slate-200">
+                              {rec.dateIssuedLabel}
+                            </td>
+                            <td className="py-3 pr-4 text-xs font-semibold">
+                              {rec.status === 'active' ? (
+                                <span className="text-emerald-700 dark:text-emerald-400">Valid</span>
+                              ) : (
+                                <span className="text-rose-700 dark:text-rose-400">Invalid</span>
+                              )}
+                            </td>
+                            <td className="py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleManualCertStatus(rec)}
+                                  className="rounded border border-[#D4D1C9] px-2.5 py-1 text-xs font-medium hover:bg-[#FAF9F7] dark:border-white/15 dark:hover:bg-white/5"
+                                >
+                                  {rec.status === 'active' ? 'Mark Invalid' : 'Mark Valid'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditManualCert(rec)}
+                                  className="rounded border border-[#D4D1C9] px-2.5 py-1 text-xs font-medium hover:bg-[#FAF9F7] dark:border-white/15 dark:hover:bg-white/5"
+                                >
+                                  Edit
+                                </button>
+                                {isFullAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteManualCert(rec)}
+                                    title="Delete record"
+                                    aria-label={`Delete ${rec.id}`}
+                                    className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Existing Platform-Issued Certificates Table */}
+              <div className="rounded-xl border border-[#E4E2DC] bg-white p-6 dark:border-white/[0.08] dark:bg-[#15171B]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#111214] dark:text-white">
@@ -3461,6 +4076,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                   </tbody>
                 </table>
               </div>
+            </div>
             </div>
           );
         })()}

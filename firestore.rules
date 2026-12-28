@@ -225,6 +225,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidManualCertificate(data, targetCertId) {
+      return data.keys().hasAll([
+          'id', 'recipientName', 'dateIssuedLabel', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'recipientName', 'recipientEmail', 'recipientPhone',
+          'dateIssuedLabel', 'note', 'status', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == targetCertId && isValidId(data.id) &&
+        data.id.size() >= 3 && data.id.size() <= 64 &&
+        data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 100 &&
+        (!('recipientEmail' in data) || (data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160)) &&
+        (!('recipientPhone' in data) || (data.recipientPhone is string && data.recipientPhone.size() <= 30)) &&
+        data.dateIssuedLabel is string && data.dateIssuedLabel.size() >= 1 && data.dateIssuedLabel.size() <= 64 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.status is string && data.status in ['active', 'revoked'] &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidFlashcardReview(data, targetUid, targetCardId) {
       return data.keys().hasAll([
           'id', 'userId', 'cardId', 'courseId', 'repetitions', 'intervalDays',
@@ -512,6 +535,23 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
       allow delete: if isValidId(alertId) && isBootstrapAdmin();
+    }
+
+    // Private admin/staff-only manually stored certificate IDs and recipient records (zero public read)
+    match /manualCertificates/{certId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create: if isValidId(certId) &&
+        isStaffOrAdmin() &&
+        isValidManualCertificate(incoming(), certId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(certId) &&
+        isStaffOrAdmin() &&
+        isValidManualCertificate(incoming(), certId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(certId) && isFullAdmin();
     }
   }
 }

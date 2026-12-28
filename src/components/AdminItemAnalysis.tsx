@@ -59,7 +59,7 @@ export function AdminItemAnalysis({ token }: { token: string | null }) {
         const status = (err as { status?: number })?.status;
         setError(
           status === 404
-            ? 'Item analysis is not available on the server yet — it ships with the latest LifeVika server deploy. Nothing is being guessed in the meantime.'
+            ? 'Item analysis is not available on the server yet — it ships with the latest Heurama server deploy. Nothing is being guessed in the meantime.'
             : 'Could not load item analysis right now. Try Refresh Data above.',
         );
       })

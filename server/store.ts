@@ -167,6 +167,14 @@ export function loadDatabase(): DatabaseState {
         if (!parsed.adminCredential) {
           parsed.adminCredential = structuredClone(DEFAULT_ADMIN_CREDENTIAL);
           modified = true;
+        } else if (
+          parsed.adminCredential.email?.toLowerCase() === 'lifevikasupport@gmail.com' &&
+          parsed.adminCredential.salt === '87456f4bcadb746fe7f4743511723b5e' &&
+          parsed.adminCredential.passwordHash ===
+            'aa63fd6abd3dc1a975bdd0372bd774aa0d2aca8575c381d43e7506fe74af7be44c491d692dc5416e41c1fd2b0d289472ffc82372720960931f2a439f800486c2'
+        ) {
+          parsed.adminCredential = structuredClone(DEFAULT_ADMIN_CREDENTIAL);
+          modified = true;
         }
         for (const u of parsed.users) {
           if (!u.memberNumber) {
@@ -239,7 +247,12 @@ export function loadDatabase(): DatabaseState {
         }
         for (const seedAnn of SEED_ANNOUNCEMENTS) {
           const annIdx = parsed.announcements.findIndex((a) => a.id === seedAnn.id);
-          if (annIdx >= 0 && parsed.announcements[annIdx].body.includes('15–22')) {
+          if (
+            annIdx >= 0 &&
+            (parsed.announcements[annIdx].body.includes('15–22') ||
+              /LifeVika/i.test(parsed.announcements[annIdx].title) ||
+              /LifeVika/i.test(parsed.announcements[annIdx].authorName))
+          ) {
             parsed.announcements[annIdx] = structuredClone(seedAnn);
             modified = true;
           }
@@ -264,6 +277,10 @@ export function loadDatabase(): DatabaseState {
         }
         if (!Array.isArray(parsed.certificates)) {
           parsed.certificates = [];
+          modified = true;
+        }
+        if (!Array.isArray(parsed.manualCertificates)) {
+          parsed.manualCertificates = [];
           modified = true;
         }
         if (!Array.isArray(parsed.flashcardReviews)) {

@@ -297,6 +297,19 @@ export interface Certificate {
   scope?: 'course' | 'lesson';
 }
 
+export interface ManualCertificateRecord {
+  id: string;
+  recipientName: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  dateIssuedLabel: string;
+  note?: string;
+  status: 'active' | 'revoked';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AdminAlertType =
   | 'quiz-lock'
   | 'certificate-issued'
@@ -399,6 +412,7 @@ export interface DatabaseState {
   quizLocks: QuizLockRecord[];
   flashcardReviews: FlashcardReviewRecord[];
   certificates: Certificate[];
+  manualCertificates: ManualCertificateRecord[];
   announcements: Announcement[];
   contactSubmissions: ContactSubmission[];
   auditLogs: AuditLog[];

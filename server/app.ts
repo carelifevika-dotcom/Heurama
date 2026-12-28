@@ -25,6 +25,7 @@ import {
   type CodingSubmission,
   type ContactSubmission,
   type Course,
+  type ManualCertificateRecord,
   type ProgramTrack,
   type Quiz,
   type QuizAttempt,
@@ -1036,8 +1037,12 @@ function generateValidCertificateId(usedCertIds: Set<string>): string {
   return certId;
 }
 
+function normalizeCertificateId(raw: string): string {
+  return raw.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+}
+
 function isValidCertificateIdFormat(certId: string): boolean {
-  return /^LVK-\d{4}-\d{6}$/.test(certId) || /^\d{8}$/.test(certId);
+  return /^[A-Z0-9][A-Z0-9_-]{2,63}$/.test(certId);
 }
 
 function tryAutoIssueCertificate(
@@ -1486,6 +1491,165 @@ export function createLifeVikaApp() {
     res.json({ announcements: db.announcements });
   });
 
+  // Public non-PII student portfolio lookup by numeric memberNumber
+  app.get('/api/portfolio/:memberNumber', (req, res) => {
+    const memberNumber = cleanString(req.params.memberNumber, 32).replace(/[^0-9A-Za-z_-]/g, '');
+    if (!memberNumber) {
+      res.status(404).json({ found: false, error: 'Portfolio not found.' });
+      return;
+    }
+    const db = loadDatabase();
+    const member = db.users.find(
+      (u) => u.memberNumber === memberNumber && u.accountStatus === 'active',
+    );
+    if (!member) {
+      res.status(404).json({ found: false, error: 'Portfolio not found.' });
+      return;
+    }
+    const activeCerts = db.certificates
+      .filter((c) => c.userId === member.id && c.status === 'active')
+      .map((c) => ({
+        id: c.id,
+        courseTitle: c.courseTitle,
+        track: c.track,
+        issuedAt: c.issuedAt,
+        scope: c.certificateScope || c.scope || 'course',
+        lessonId: c.lessonId || null,
+        lessonTitle: c.lessonTitle || null,
+      }));
+    const coursesCompleted = activeCerts.filter((c) => c.scope !== 'lesson').length;
+    res.json({
+      found: true,
+      memberNumber: member.memberNumber,
+      name: member.name,
+      schoolName: member.schoolName || null,
+      trackInterest: member.trackInterest,
+      stats: {
+        certificatesEarned: activeCerts.length,
+        coursesCompleted,
+      },
+      certificates: activeCerts,
+    });
+  });
+
+  // Admin Question Item Analysis (pure math over graded attempts)
+  app.get('/api/admin/item-analysis', requireAuth, requireStaffPermission('quizzes'), (_req, res) => {
+    const db = loadDatabase();
+    const totalAttempts = db.quizAttempts.length;
+    let attemptsWithBreakdown = 0;
+    let totalAnswers = 0;
+
+    interface QAgg {
+      questionId: string;
+      prompt: string;
+      options: string[];
+      correctIndex: number;
+      answered: number;
+      correct: number;
+      optionCounts: number[];
+    }
+    interface QuizAgg {
+      quizId: string;
+      quizTitle: string;
+      scope: 'course' | 'lesson';
+      lessonTitle?: string;
+      attempts: number;
+      scoreSum: number;
+      qMap: Map<string, QAgg>;
+    }
+
+    const quizMap = new Map<string, QuizAgg>();
+    for (const att of db.quizAttempts) {
+      if (!Array.isArray(att.breakdown) || att.breakdown.length === 0) continue;
+      attemptsWithBreakdown += 1;
+      const key = att.quizId;
+      let agg = quizMap.get(key);
+      if (!agg) {
+        const created: QuizAgg = {
+          quizId: att.quizId,
+          quizTitle: att.quizTitle || att.quizId,
+          scope: att.scope === 'lesson' ? 'lesson' : 'course',
+          lessonTitle: att.lessonTitle,
+          attempts: 0,
+          scoreSum: 0,
+          qMap: new Map(),
+        };
+        quizMap.set(key, created);
+        agg = created;
+      }
+      agg.attempts += 1;
+      agg.scoreSum += att.scorePercent;
+
+      for (const b of att.breakdown) {
+        totalAnswers += 1;
+        let qAgg = agg.qMap.get(b.questionId);
+        if (!qAgg) {
+          const opts = Array.isArray(b.options) ? b.options : [];
+          const createdQ: QAgg = {
+            questionId: b.questionId,
+            prompt: b.prompt,
+            options: opts,
+            correctIndex: b.correctIndex,
+            answered: 0,
+            correct: 0,
+            optionCounts: new Array(opts.length).fill(0),
+          };
+          agg.qMap.set(b.questionId, createdQ);
+          qAgg = createdQ;
+        }
+        qAgg.answered += 1;
+        if (b.isCorrect) qAgg.correct += 1;
+        if (
+          typeof b.selectedIndex === 'number' &&
+          b.selectedIndex >= 0 &&
+          b.selectedIndex < qAgg.optionCounts.length
+        ) {
+          qAgg.optionCounts[b.selectedIndex] += 1;
+        }
+      }
+    }
+
+    const quizzes = Array.from(quizMap.values()).map((agg) => ({
+      quizId: agg.quizId,
+      quizTitle: agg.quizTitle,
+      scope: agg.scope,
+      lessonTitle: agg.lessonTitle,
+      attempts: agg.attempts,
+      avgScore: agg.attempts > 0 ? Math.round(agg.scoreSum / agg.attempts) : 0,
+      questions: Array.from(agg.qMap.values()).map((q) => ({
+        questionId: q.questionId,
+        prompt: q.prompt,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        answered: q.answered,
+        correct: q.correct,
+        percentCorrect: q.answered > 0 ? Math.round((q.correct / q.answered) * 100) : 0,
+        optionCounts: q.optionCounts,
+      })),
+    }));
+
+    const mostMissed = quizzes
+      .flatMap((q) =>
+        q.questions.map((item) => ({
+          quizTitle: q.lessonTitle ? `Lesson: ${q.lessonTitle}` : q.quizTitle,
+          prompt: item.prompt,
+          percentCorrect: item.percentCorrect,
+          answered: item.answered,
+        })),
+      )
+      .filter((item) => item.answered > 0)
+      .sort((a, b) => a.percentCorrect - b.percentCorrect || b.answered - a.answered)
+      .slice(0, 10);
+
+    res.json({
+      totalAttempts,
+      attemptsWithBreakdown,
+      totalAnswers,
+      quizzes,
+      mostMissed,
+    });
+  });
+
   // Strict privacy-preserving Certificate ID verification: only states Valid or Not Valid, zero personal/course details
   app.get('/api/certificates/verify/:certId', (req, res) => {
     const clientIp = req.ip || 'unknown';
@@ -1494,10 +1658,7 @@ export function createLifeVikaApp() {
       return;
     }
     const db = loadDatabase();
-    const certId = cleanString(req.params.certId, 64)
-      .replace(/^#+/, '')
-      .replace(/\s+/g, '')
-      .toUpperCase();
+    const certId = normalizeCertificateId(cleanString(req.params.certId, 64));
     const cert =
       certId && isValidCertificateIdFormat(certId)
         ? db.certificates.find((c) => c.id.toUpperCase() === certId)
@@ -1513,14 +1674,26 @@ export function createLifeVikaApp() {
       res.json({
         valid: true,
         found: true,
-        message: 'Verified Active LifeVika Certificate',
+        message: 'Verified Active Heurama Certificate',
+      });
+      return;
+    }
+    const manualCert =
+      certId && isValidCertificateIdFormat(certId)
+        ? (db.manualCertificates || []).find((m) => m.id.toUpperCase() === certId)
+        : undefined;
+    if (manualCert && manualCert.status === 'active') {
+      res.json({
+        valid: true,
+        found: true,
+        message: 'Verified Active Heurama Certificate',
       });
       return;
     }
     res.json({
       valid: false,
-      found: Boolean(cert),
-      message: 'LifeVika Certificate is Not Valid.',
+      found: Boolean(cert || manualCert),
+      message: 'Heurama Certificate is Not Valid.',
     });
   });
 
@@ -3800,7 +3973,7 @@ export function createLifeVikaApp() {
           user: {
             id: 'env-admin',
             memberNumber: '0000001',
-            name: 'LifeVika Primary Administrator',
+            name: 'Heurama Primary Administrator',
             email: staffEmail,
             role: 'admin',
             permissions: [...ALL_STAFF_PERMISSIONS],
@@ -3808,7 +3981,7 @@ export function createLifeVikaApp() {
             trackInterest: 'computer-science',
             selectedSections: ['healthcare', 'business', 'computer-science'],
             dismissedAnnouncementIds: [],
-            bio: 'Environment-configured LifeVika administrator',
+            bio: 'Environment-configured Heurama administrator',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           },
@@ -3838,7 +4011,7 @@ export function createLifeVikaApp() {
             trackInterest: 'computer-science',
             selectedSections: ['healthcare', 'business', 'computer-science'],
             dismissedAnnouncementIds: [],
-            bio: 'LifeVika Primary Administrator',
+            bio: 'Heurama Primary Administrator',
             createdAt: db.adminCredential.claimedAt,
             updatedAt: db.adminCredential.claimedAt,
           },
@@ -5283,6 +5456,124 @@ export function createLifeVikaApp() {
       reviewNote,
     );
     res.json({ certificate: cert });
+  });
+
+  app.get('/api/admin/manual-certificates', requireAuth, requireStaffPermission('certificates'), (_req, res) => {
+    const db = loadDatabase();
+    res.json({ manualCertificates: db.manualCertificates || [] });
+  });
+
+  app.post('/api/admin/manual-certificates', requireAuth, requireStaffPermission('certificates'), (req: AuthenticatedRequest, res) => {
+    const rawId = cleanString(req.body?.id, 64);
+    const id = normalizeCertificateId(rawId);
+    const recipientName = cleanString(req.body?.recipientName, 100);
+    const recipientEmailRaw = cleanString(req.body?.recipientEmail, 160).toLowerCase();
+    const recipientPhone = cleanString(req.body?.recipientPhone, 30);
+    const dateIssuedLabel = cleanString(req.body?.dateIssuedLabel, 64);
+    const note = cleanString(req.body?.note, 200);
+    const status: 'active' | 'revoked' = req.body?.status === 'revoked' ? 'revoked' : 'active';
+
+    if (!isValidCertificateIdFormat(id)) {
+      res.status(400).json({ error: 'Certificate ID must be 3-64 characters using letters, numbers, hyphens, or underscores.' });
+      return;
+    }
+    if (recipientName.length < 2) {
+      res.status(400).json({ error: 'Recipient name is required (at least 2 characters).' });
+      return;
+    }
+    if (recipientEmailRaw && !isValidEmail(recipientEmailRaw)) {
+      res.status(400).json({ error: 'Please enter a valid email address or leave email blank.' });
+      return;
+    }
+    if (dateIssuedLabel.length < 1) {
+      res.status(400).json({ error: 'Date issued is required.' });
+      return;
+    }
+
+    const db = loadDatabase();
+    if (!Array.isArray(db.manualCertificates)) {
+      db.manualCertificates = [];
+    }
+    const now = new Date().toISOString();
+    const existingIdx = db.manualCertificates.findIndex((m) => m.id.toUpperCase() === id);
+    const record: ManualCertificateRecord = {
+      id,
+      recipientName,
+      ...(recipientEmailRaw ? { recipientEmail: recipientEmailRaw } : {}),
+      ...(recipientPhone ? { recipientPhone } : {}),
+      dateIssuedLabel,
+      ...(note ? { note } : {}),
+      status,
+      createdBy: req.authUser!.email,
+      createdAt: existingIdx >= 0 ? db.manualCertificates[existingIdx].createdAt : now,
+      updatedAt: now,
+    };
+
+    if (existingIdx >= 0) {
+      db.manualCertificates[existingIdx] = record;
+    } else {
+      db.manualCertificates.unshift(record);
+    }
+    saveDatabase(db);
+    recordAudit(
+      req.authUser!.id,
+      req.authUser!.email,
+      existingIdx >= 0 ? 'UPDATE_MANUAL_CERTIFICATE' : 'STORE_MANUAL_CERTIFICATE',
+      'manual_certificate',
+      id,
+      `${recipientName} (${status})`,
+    );
+    res.status(existingIdx >= 0 ? 200 : 201).json({ manualCertificate: record });
+  });
+
+  app.patch('/api/admin/manual-certificates/:id/status', requireAuth, requireStaffPermission('certificates'), (req: AuthenticatedRequest, res) => {
+    const id = normalizeCertificateId(cleanString(req.params.id, 64));
+    const status: 'active' | 'revoked' = req.body?.status === 'revoked' ? 'revoked' : 'active';
+    const db = loadDatabase();
+    if (!Array.isArray(db.manualCertificates)) {
+      db.manualCertificates = [];
+    }
+    const record = db.manualCertificates.find((m) => m.id.toUpperCase() === id);
+    if (!record) {
+      res.status(404).json({ error: 'Stored certificate record not found.' });
+      return;
+    }
+    record.status = status;
+    record.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    recordAudit(
+      req.authUser!.id,
+      req.authUser!.email,
+      status === 'revoked' ? 'INVALIDATE_MANUAL_CERTIFICATE' : 'VALIDATE_MANUAL_CERTIFICATE',
+      'manual_certificate',
+      id,
+      `Set stored certificate ${id} to ${status}`,
+    );
+    res.json({ manualCertificate: record });
+  });
+
+  app.delete('/api/admin/manual-certificates/:id', requireAuth, requireFullAdmin, (req: AuthenticatedRequest, res) => {
+    const id = normalizeCertificateId(cleanString(req.params.id, 64));
+    const db = loadDatabase();
+    if (!Array.isArray(db.manualCertificates)) {
+      db.manualCertificates = [];
+    }
+    const before = db.manualCertificates.length;
+    db.manualCertificates = db.manualCertificates.filter((m) => m.id.toUpperCase() !== id);
+    if (db.manualCertificates.length === before) {
+      res.status(404).json({ error: 'Stored certificate record not found.' });
+      return;
+    }
+    saveDatabase(db);
+    recordAudit(
+      req.authUser!.id,
+      req.authUser!.email,
+      'DELETE_MANUAL_CERTIFICATE',
+      'manual_certificate',
+      id,
+      `Deleted stored certificate ${id}`,
+    );
+    res.json({ deleted: true, id });
   });
 
   app.post('/api/admin/announcements', requireAuth, requireStaffPermission('announcements'), (req: AuthenticatedRequest, res) => {

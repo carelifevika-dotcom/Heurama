@@ -28,10 +28,10 @@
   "staffAccounts": [],
   "adminCredential": {
     "email": "lifevikasupport@gmail.com",
-    "name": "LifeVika Primary Administrator",
-    "salt": "87456f4bcadb746fe7f4743511723b5e",
-    "passwordHash": "aa63fd6abd3dc1a975bdd0372bd774aa0d2aca8575c381d43e7506fe74af7be44c491d692dc5416e41c1fd2b0d289472ffc82372720960931f2a439f800486c2",
-    "claimedAt": "2026-09-01T00:00:00.000Z"
+    "name": "Heurama Primary Administrator",
+    "salt": "5041ef5aefa8776f648b4f0ae86aca6d",
+    "passwordHash": "434660b4c264c23c2d6b59ef5139182e660bd7d62f746d7b121a63a2be11659e69eca7e2ac04821fbefda883dab53ba9f83e794ae305216bee753ed12598a7c6",
+    "claimedAt": "2026-12-28T00:00:00.000Z"
   },
   "passwordResets": [],
   "courses": [
@@ -5532,11 +5532,11 @@
   "announcements": [
     {
       "id": "ann-1",
-      "title": "Welcome to the Official LifeVika Platform",
-      "body": "Complete one free enrollment form to access Board-of-Education-aligned courses across Healthcare, Business, and Computer Science—featuring 20 career-ready lessons (45–60 min each) per course and cited 20-question quizzes.",
+      "title": "Welcome to the Official Heurama Platform",
+      "body": "Register with a personal email to access career-ready, self-paced courses across Healthcare, Business, and Computer Science—featuring 20 lessons per course and cited 20-question quizzes.",
       "category": "Platform",
       "createdAt": "2026-11-01T14:00:00.000Z",
-      "authorName": "LifeVika Curriculum Team"
+      "authorName": "Heurama Curriculum Team"
     },
     {
       "id": "ann-2",
@@ -5548,13 +5548,15 @@
     },
     {
       "id": "ann-3",
-      "title": "20-Lesson Mastery, Coding Exams & Printable Certificates",
-      "body": "Complete all 20 lessons in a course, pass all 20 separate 20-question lesson quizzes (75%+), pass the 20-question Mastery Exam (70%+), and—in coding courses—pass Admin Coding Exam grading to unlock printable PDF certificates.",
+      "title": "Separate Verified Certificate for Every Lesson",
+      "body": "Each lesson unlocks its own separate Verified certificate as soon as you pass that lesson quiz (75%+)—you do not need to finish all 20 lessons first.",
       "category": "Event",
       "createdAt": "2026-11-18T12:00:00.000Z",
-      "authorName": "LifeVika Admissions"
+      "authorName": "Heurama Operations"
     }
   ],
   "contactSubmissions": [],
-  "auditLogs": []
+  "auditLogs": [],
+  "manualCertificates": [],
+  "flashcardReviews": []
 }
