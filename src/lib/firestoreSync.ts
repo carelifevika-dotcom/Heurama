@@ -63,9 +63,11 @@ function sanitizeId(raw: string, fallback = 'unknown'): string {
 }
 
 function sanitizeMemberNumber(raw?: string): string {
-  const digits = (raw || '').replace(/[^0-9]/g, '').slice(0, 16);
-  if (digits.length >= 4) return digits;
-  return digits.padStart(4, '0');
+  const cleaned = (raw || '').trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+  if (/^HR[A-Z0-9_-]{2,18}$/.test(cleaned)) return cleaned;
+  const alnum = cleaned.replace(/^LVK?-?/i, '').replace(/[^A-Z0-9_-]/g, '');
+  if (alnum.length >= 2) return `HR${alnum}`.slice(0, 20);
+  return `HR${alnum.padStart(4, '0')}`.slice(0, 20);
 }
 
 function normalizeTrack(track?: ProgramTrack): ProgramTrack {
@@ -1243,6 +1245,47 @@ export async function syncUserCertificateStatusToFirestore(
   await syncCertificateStatusToRegistry(cleanCertId, status).catch(() => {});
 }
 
+export async function createMemberProfileInFirestore(input: {
+  id: string;
+  memberNumber: string;
+  name: string;
+  email: string;
+  phoneNumber?: string;
+  schoolName?: string;
+  districtName?: string;
+  trackInterest?: ProgramTrack;
+  selectedSections?: ProgramTrack[];
+}): Promise<void> {
+  if (!auth.currentUser?.emailVerified) return;
+  const cleanUid = sanitizeId(input.id, '');
+  if (!cleanUid) return;
+  const track = normalizeTrack(input.trackInterest);
+  const sections = normalizeSections(input.selectedSections, track);
+  const payload: Record<string, unknown> = {
+    uid: cleanUid,
+    memberNumber: sanitizeMemberNumber(input.memberNumber),
+    name: clampString(input.name, 100),
+    email: clampString(input.email.toLowerCase(), 160),
+    trackInterest: track,
+    selectedSections: sections,
+    role: 'student',
+    accountStatus: 'active',
+    bio: '',
+    dismissedAnnouncementIds: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.phoneNumber?.trim()) payload.phoneNumber = clampString(input.phoneNumber, 30);
+  if (input.schoolName?.trim()) payload.schoolName = clampString(input.schoolName, 140);
+  if (input.districtName?.trim()) payload.districtName = clampString(input.districtName, 140);
+  const path = `users/${cleanUid}`;
+  try {
+    await setDoc(doc(db, 'users', cleanUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
 export async function syncMemberMutationToFirestore(
   userIdOrUid: string,
   patch: {
@@ -1250,7 +1293,10 @@ export async function syncMemberMutationToFirestore(
     permissions?: StaffPermission[];
     accountStatus?: AccountStatus;
     name?: string;
+    memberNumber?: string;
+    phoneNumber?: string;
     schoolName?: string;
+    districtName?: string;
     trackInterest?: ProgramTrack;
     selectedSections?: ProgramTrack[];
     email?: string;
@@ -1275,8 +1321,20 @@ export async function syncMemberMutationToFirestore(
     if (typeof patch.name === 'string' && patch.name.trim().length >= 2) {
       updates.name = clampString(patch.name, 100);
     }
+    if (typeof patch.memberNumber === 'string' && patch.memberNumber.trim().length >= 4) {
+      updates.memberNumber = sanitizeMemberNumber(patch.memberNumber);
+    }
+    if (typeof patch.phoneNumber === 'string') {
+      updates.phoneNumber = clampString(patch.phoneNumber, 30);
+    }
     if (typeof patch.schoolName === 'string') {
       updates.schoolName = clampString(patch.schoolName, 140);
+    }
+    if (typeof patch.districtName === 'string') {
+      updates.districtName = clampString(patch.districtName, 140);
+    }
+    if (typeof patch.email === 'string' && patch.email.trim().length >= 3) {
+      updates.email = clampString(patch.email.toLowerCase(), 160);
     }
     if (patch.trackInterest && VALID_TRACKS.includes(patch.trackInterest)) {
       updates.trackInterest = patch.trackInterest;

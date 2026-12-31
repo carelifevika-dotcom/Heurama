@@ -62,9 +62,9 @@
         "memberNumber": {
           "type": "string",
           "minLength": 4,
-          "maxLength": 16,
-          "pattern": "^[0-9]+$",
-          "description": "Unique numeric LifeVika Student ID."
+          "maxLength": 20,
+          "pattern": "^(HR[A-Z0-9_\\-]{2,18}|[0-9]{4,16})$",
+          "description": "Unique Heurama Student ID starting with HR."
         },
         "name": {
           "type": "string",
@@ -411,8 +411,8 @@
         "memberNumber": {
           "type": "string",
           "minLength": 4,
-          "maxLength": 16,
-          "pattern": "^[0-9]+$"
+          "maxLength": 20,
+          "pattern": "^(HR[A-Z0-9_\\-]{2,18}|[0-9]{4,16})$"
         },
         "recipientName": {
           "type": "string",

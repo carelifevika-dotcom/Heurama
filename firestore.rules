@@ -93,8 +93,8 @@ service cloud.firestore {
           'dismissedAnnouncementIds', 'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == targetUid && isValidId(data.uid) &&
-        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 16 &&
-        data.memberNumber.matches('^[0-9]+$') &&
+        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 20 &&
+        data.memberNumber.matches('^(HR[A-Z0-9_\\-]{2,18}|[0-9]{4,16})$') &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 140)) &&
@@ -202,7 +202,8 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == targetCertId && isValidId(data.id) &&
         data.userId is string && data.userId == targetUid && isValidId(data.userId) &&
-        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 16 &&
+        data.memberNumber is string && data.memberNumber.size() >= 4 && data.memberNumber.size() <= 20 &&
+        data.memberNumber.matches('^(HR[A-Z0-9_\\-]{2,18}|[0-9]{4,16})$') &&
         data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 100 &&
         data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160 &&
         data.courseId is string && isValidId(data.courseId) &&
@@ -319,16 +320,24 @@ service cloud.firestore {
       allow get: if isValidId(uid) && (isOwner(uid) || isStaffOrAdmin());
       allow list: if isStaffOrAdmin();
       allow create: if isValidId(uid) &&
-        isOwner(uid) &&
         isValidUserProfile(incoming(), uid) &&
-        incoming().email == request.auth.token.email &&
-        (
-          incoming().role == 'student' ||
-          (isBootstrapAdmin() && incoming().role == 'admin')
-        ) &&
         incoming().accountStatus == 'active' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(uid) &&
+            incoming().email == request.auth.token.email &&
+            (
+              incoming().role == 'student' ||
+              (isBootstrapAdmin() && incoming().role == 'admin')
+            )
+          ) ||
+          (
+            isStaffOrAdmin() &&
+            incoming().role == 'student'
+          )
+        );
       allow update: if isValidId(uid) &&
         isValidUserProfile(incoming(), uid) &&
         incoming().uid == existing().uid &&
@@ -338,7 +347,7 @@ service cloud.firestore {
           (
             isFullAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'role', 'accountStatus', 'name', 'schoolName', 'districtName', 'phoneNumber', 'acceptedTermsAt',
+              'role', 'accountStatus', 'memberNumber', 'email', 'name', 'schoolName', 'districtName', 'phoneNumber', 'acceptedTermsAt',
               'trackInterest', 'selectedSections', 'dismissedAnnouncementIds', 'updatedAt'
             ])
           ) ||
@@ -346,7 +355,8 @@ service cloud.firestore {
             isStaffOrAdmin() &&
             incoming().role == existing().role &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'accountStatus', 'updatedAt'
+              'accountStatus', 'memberNumber', 'name', 'schoolName', 'districtName', 'phoneNumber',
+              'trackInterest', 'selectedSections', 'updatedAt'
             ])
           ) ||
           (

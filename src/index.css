@@ -121,9 +121,19 @@
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-certificate svg,
+  body.printing-certificate * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

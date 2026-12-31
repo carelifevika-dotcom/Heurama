@@ -3,11 +3,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { verifyFirebaseIdToken } from './firebaseJwt.ts';
 import { getLessonQuiz, getLessonQuizMeta, makeLessonQuizId } from './lessonQuizzes.ts';
 import {
+  generateUniqueCertificateId,
   generateUniqueNumericMemberId,
   getSessionSecret,
   hashPassword,
+  isValidHeuramaStudentId,
   loadDatabase,
   loadQuizSessions,
+  normalizeHeuramaStudentId,
   sanitizeStaffAccount,
   sanitizeUser,
   saveDatabase,
@@ -1028,15 +1031,6 @@ function reactivateMemberForPasswordReset(
   return true;
 }
 
-function generateValidCertificateId(usedCertIds: Set<string>): string {
-  const year = new Date().getFullYear();
-  let certId = `LVK-${year}-${crypto.randomInt(100000, 999999)}`;
-  while (usedCertIds.has(certId)) {
-    certId = `LVK-${year}-${crypto.randomInt(100000, 999999)}`;
-  }
-  return certId;
-}
-
 function normalizeCertificateId(raw: string): string {
   return raw.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
 }
@@ -1105,9 +1099,8 @@ function tryAutoIssueCertificate(
   const recipientEmail = student?.email || fallbackIdentity?.email || '';
   const memberNumber = student?.memberNumber || fallbackIdentity?.memberNumber || '';
 
-  const usedCertIds = new Set(db.certificates.map((c) => c.id));
   const certificate: Certificate = {
-    id: generateValidCertificateId(usedCertIds),
+    id: generateUniqueCertificateId(db),
     userId,
     memberNumber,
     recipientName,
@@ -1224,9 +1217,8 @@ function tryAutoIssueLessonCertificate(
   const recipientEmail = student?.email || fallbackIdentity?.email || '';
   const memberNumber = student?.memberNumber || fallbackIdentity?.memberNumber || '';
 
-  const usedCertIds = new Set(db.certificates.map((c) => c.id));
   const certificate: Certificate = {
-    id: generateValidCertificateId(usedCertIds),
+    id: generateUniqueCertificateId(db),
     userId,
     memberNumber,
     recipientName,
@@ -1500,7 +1492,7 @@ export function createLifeVikaApp() {
     }
     const db = loadDatabase();
     const member = db.users.find(
-      (u) => u.memberNumber === memberNumber && u.accountStatus === 'active',
+      (u) => u.memberNumber.toUpperCase() === memberNumber.toUpperCase() && u.accountStatus === 'active',
     );
     if (!member) {
       res.status(404).json({ found: false, error: 'Portfolio not found.' });
@@ -1922,8 +1914,9 @@ export function createLifeVikaApp() {
 
     const db = loadDatabase();
     const lowerIdentifier = identifier.toLowerCase();
+    const upperIdentifier = identifier.toUpperCase();
     const user = db.users.find(
-      (u) => u.email.toLowerCase() === lowerIdentifier || u.memberNumber === identifier,
+      (u) => u.email.toLowerCase() === lowerIdentifier || u.memberNumber.toUpperCase() === upperIdentifier,
     );
     if (!user || !verifyPassword(password, user.passwordHash, user.salt)) {
       res.status(401).json({ error: 'Invalid Email / Student ID or password.' });
@@ -1988,7 +1981,7 @@ export function createLifeVikaApp() {
 
     const identifier = cleanString(req.body?.identifier || req.body?.email, 160);
     if (identifier.length < 3) {
-      res.status(400).json({ error: 'Please enter your Email Address or numeric Student ID.' });
+      res.status(400).json({ error: 'Please enter your Email Address or Heurama Student ID.' });
       return;
     }
 
@@ -1998,10 +1991,11 @@ export function createLifeVikaApp() {
     db.passwordResets = db.passwordResets.filter((r) => new Date(r.expiresAt).getTime() > nowMs);
 
     const lowerIdentifier = identifier.toLowerCase();
+    const upperIdentifier = identifier.toUpperCase();
     const matchedUser = db.users.find(
       (u) =>
         u.accountStatus !== 'suspended' &&
-        (u.email.toLowerCase() === lowerIdentifier || u.memberNumber === identifier),
+        (u.email.toLowerCase() === lowerIdentifier || u.memberNumber.toUpperCase() === upperIdentifier),
     );
 
     const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
@@ -3780,8 +3774,7 @@ export function createLifeVikaApp() {
     const recipientEmail = student?.email || req.authUser!.email;
     const memberNumber = student?.memberNumber || req.authUser!.memberNumber;
 
-    const usedCertIds = new Set(db.certificates.map((c) => c.id));
-    const certId = generateValidCertificateId(usedCertIds);
+    const certId = generateUniqueCertificateId(db);
 
     const certificate: Certificate = {
       id: certId,
@@ -4022,8 +4015,9 @@ export function createLifeVikaApp() {
 
     // 4. Check promoted member accounts with role === 'admin' or 'staff' (reject student-only members)
     if (identifier && passcode) {
+      const upperIdentifier = identifier.toUpperCase();
       const matchedUser = db.users.find(
-        (u) => u.email.toLowerCase() === identifier || u.memberNumber === identifier,
+        (u) => u.email.toLowerCase() === identifier || u.memberNumber.toUpperCase() === upperIdentifier,
       );
       if (matchedUser && verifyPassword(passcode, matchedUser.passwordHash, matchedUser.salt)) {
         if (matchedUser.accountStatus === 'deleted') {
@@ -4269,6 +4263,110 @@ export function createLifeVikaApp() {
     res.json({ members });
   });
 
+  app.post('/api/admin/members', requireAuth, requireStaffPermission('members'), (req: AuthenticatedRequest, res) => {
+    const name = cleanString(req.body?.name, 100);
+    const email = cleanString(req.body?.email, 160).toLowerCase();
+    const rawStudentId = typeof req.body?.memberNumber === 'string' ? req.body.memberNumber : '';
+    const phoneNumber = cleanString(req.body?.phoneNumber, 30);
+    const schoolName = cleanString(req.body?.schoolName, 140);
+    const districtName = cleanString(req.body?.districtName, 140);
+    const rawSections = Array.isArray(req.body?.selectedSections) ? req.body.selectedSections : null;
+    const trackRaw = cleanString(req.body?.trackInterest, 40) as ProgramTrack;
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Full name is required (at least 2 characters).' });
+      return;
+    }
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'A valid email address is required.' });
+      return;
+    }
+
+    const db = loadDatabase();
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      res.status(409).json({ error: 'A member account with that email already exists.' });
+      return;
+    }
+
+    let memberNumber = '';
+    if (rawStudentId.trim()) {
+      memberNumber = normalizeHeuramaStudentId(rawStudentId);
+      if (!isValidHeuramaStudentId(memberNumber)) {
+        res.status(400).json({
+          error: 'Heurama Student ID must start with HR followed by 2-18 letters, numbers, hyphens, or underscores (e.g. HR2026418).',
+        });
+        return;
+      }
+      if (db.users.some((u) => u.memberNumber.toUpperCase() === memberNumber)) {
+        res.status(409).json({ error: `Student ID ${memberNumber} is already assigned to another member.` });
+        return;
+      }
+      if (!db.usedMemberNumbers.some((n) => n.toUpperCase() === memberNumber)) {
+        db.usedMemberNumbers.push(memberNumber);
+      }
+    } else {
+      memberNumber = generateUniqueNumericMemberId(db.users, db.usedMemberNumbers);
+    }
+
+    const filteredSections: ProgramTrack[] = rawSections
+      ? (rawSections as unknown[]).filter(
+          (s): s is ProgramTrack => typeof s === 'string' && VALID_TRACKS.includes(s as ProgramTrack),
+        )
+      : [];
+    const selectedSections: ProgramTrack[] =
+      filteredSections.length > 0
+        ? Array.from(new Set(filteredSections))
+        : [VALID_TRACKS.includes(trackRaw) ? trackRaw : 'healthcare'];
+    const trackInterest: ProgramTrack = selectedSections[0];
+
+    const hasCustomPassword = rawPassword.trim().length >= 8;
+    const passwordToHash = hasCustomPassword ? rawPassword.trim() : crypto.randomBytes(24).toString('hex');
+    const { hash, salt } = hashPassword(passwordToHash);
+    const now = new Date().toISOString();
+
+    const newUser: UserRecord = {
+      id: `u-${crypto.randomUUID().slice(0, 12)}`,
+      memberNumber,
+      name,
+      email,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      ...(districtName ? { districtName } : {}),
+      passwordHash: hash,
+      salt,
+      hasCustomPassword,
+      role: 'student',
+      permissions: [],
+      accountStatus: 'active',
+      trackInterest,
+      selectedSections,
+      dismissedAnnouncementIds: [],
+      bio: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    db.users.unshift(newUser);
+    saveDatabase(db);
+    recordAudit(
+      req.authUser!.id,
+      req.authUser!.email,
+      'CREATE_MEMBER',
+      'user',
+      newUser.id,
+      `Created member ${name} (${memberNumber})`,
+    );
+    broadcastAdminEvent('member-registered', {
+      title: 'New member created by admin',
+      detail: `${newUser.name} (${newUser.memberNumber}) was added by ${req.authUser!.email}.`,
+      actorName: newUser.name,
+      actorEmail: newUser.email,
+      severity: 'info',
+    });
+    res.status(201).json({ member: sanitizeUser(newUser) });
+  });
+
   app.patch('/api/admin/members/:id/role', requireAuth, requireFullAdmin, (req: AuthenticatedRequest, res) => {
     const id = cleanString(req.params.id, 100);
     const role = cleanString(req.body?.role, 20);
@@ -4404,6 +4502,11 @@ export function createLifeVikaApp() {
     const id = cleanString(req.params.id, 100);
     const name = cleanString(req.body?.name, 100);
     const schoolName = cleanString(req.body?.schoolName, 140);
+    const districtName = cleanString(req.body?.districtName, 140);
+    const phoneNumber = cleanString(req.body?.phoneNumber, 30);
+    const emailRaw = typeof req.body?.email === 'string' ? cleanString(req.body.email, 160).toLowerCase() : '';
+    const regenerateMemberId = req.body?.regenerateMemberId === true;
+    const rawMemberNumber = typeof req.body?.memberNumber === 'string' ? req.body.memberNumber : '';
     const trackRaw = cleanString(req.body?.trackInterest, 40) as ProgramTrack;
     const rawSections = Array.isArray(req.body?.selectedSections) ? req.body.selectedSections : null;
     const reviewNote = cleanString(req.body?.reviewNote, 300);
@@ -4419,6 +4522,71 @@ export function createLifeVikaApp() {
       res.status(404).json({ error: 'Member not found.' });
       return;
     }
+
+    if (emailRaw && emailRaw !== user.email.toLowerCase()) {
+      if (!isValidEmail(emailRaw)) {
+        res.status(400).json({ error: 'Please provide a valid email address.' });
+        return;
+      }
+      if (db.users.some((u) => u.id !== id && u.email.toLowerCase() === emailRaw)) {
+        res.status(409).json({ error: 'Another member account already uses that email address.' });
+        return;
+      }
+      user.email = emailRaw;
+      for (const cert of db.certificates) {
+        if (cert.userId === id) cert.recipientEmail = emailRaw;
+      }
+    }
+
+    let nextMemberNumber: string | null = null;
+    if (regenerateMemberId) {
+      nextMemberNumber = generateUniqueNumericMemberId(db.users, db.usedMemberNumbers);
+    } else if (rawMemberNumber.trim()) {
+      const normalized = normalizeHeuramaStudentId(rawMemberNumber);
+      if (normalized !== user.memberNumber.toUpperCase()) {
+        if (!isValidHeuramaStudentId(normalized)) {
+          res.status(400).json({
+            error: 'Heurama Student ID must start with HR followed by 2-18 letters, numbers, hyphens, or underscores.',
+          });
+          return;
+        }
+        if (db.users.some((u) => u.id !== id && u.memberNumber.toUpperCase() === normalized)) {
+          res.status(409).json({ error: `Student ID ${normalized} is already assigned to another member.` });
+          return;
+        }
+        nextMemberNumber = normalized;
+        if (!db.usedMemberNumbers.some((n) => n.toUpperCase() === normalized)) {
+          db.usedMemberNumbers.push(normalized);
+        }
+      }
+    }
+
+    if (nextMemberNumber) {
+      const oldMemberNumber = user.memberNumber;
+      user.memberNumber = nextMemberNumber;
+      for (const cert of db.certificates) {
+        if (cert.userId === id) {
+          cert.memberNumber = nextMemberNumber;
+        }
+      }
+      for (const lock of db.quizLocks) {
+        if (lock.userId === id) {
+          if (lock.memberNumber && lock.memberNumber !== nextMemberNumber) {
+            lock.previousMemberNumbers = Array.from(
+              new Set([...(lock.previousMemberNumbers || []), lock.memberNumber]),
+            );
+          }
+          lock.memberNumber = nextMemberNumber;
+        }
+      }
+      for (const sub of db.codingSubmissions) {
+        if (sub.userId === id) {
+          sub.memberNumber = nextMemberNumber;
+        }
+      }
+      void oldMemberNumber;
+    }
+
     if (name && name.length >= 2) {
       user.name = name;
       for (const cert of db.certificates) {
@@ -4434,6 +4602,12 @@ export function createLifeVikaApp() {
     }
     if (typeof req.body?.schoolName === 'string') {
       user.schoolName = schoolName || undefined;
+    }
+    if (typeof req.body?.districtName === 'string') {
+      user.districtName = districtName || undefined;
+    }
+    if (typeof req.body?.phoneNumber === 'string') {
+      user.phoneNumber = phoneNumber || undefined;
     }
     if (VALID_TRACKS.includes(trackRaw)) {
       user.trackInterest = trackRaw;
@@ -4455,10 +4629,10 @@ export function createLifeVikaApp() {
     recordAudit(
       req.authUser!.id,
       req.authUser!.email,
-      'UPDATE_MEMBER_PROFILE',
+      nextMemberNumber ? 'UPDATE_MEMBER_ID_AND_PROFILE' : 'UPDATE_MEMBER_PROFILE',
       'user',
       id,
-      reviewNote,
+      nextMemberNumber ? `${reviewNote} (ID: ${nextMemberNumber})` : reviewNote,
     );
     res.json({ member: sanitizeUser(user) });
   });
@@ -5494,6 +5668,15 @@ export function createLifeVikaApp() {
     if (!Array.isArray(db.manualCertificates)) {
       db.manualCertificates = [];
     }
+    if (!Array.isArray(db.usedCertificateIds)) {
+      db.usedCertificateIds = [];
+    }
+    if (db.certificates.some((c) => c.id.toUpperCase() === id)) {
+      res.status(409).json({
+        error: `Certificate ID ${id} is already assigned to an issued student certificate. Use a unique ID.`,
+      });
+      return;
+    }
     const now = new Date().toISOString();
     const existingIdx = db.manualCertificates.findIndex((m) => m.id.toUpperCase() === id);
     const record: ManualCertificateRecord = {
@@ -5513,6 +5696,9 @@ export function createLifeVikaApp() {
       db.manualCertificates[existingIdx] = record;
     } else {
       db.manualCertificates.unshift(record);
+    }
+    if (!db.usedCertificateIds.some((used) => used.toUpperCase() === id)) {
+      db.usedCertificateIds.push(id);
     }
     saveDatabase(db);
     recordAudit(

@@ -30,6 +30,7 @@ import { FLASHCARDS_BANK } from '../data/flashcards';
 import { ApiError } from './apiError';
 import { auth, db } from './firebase';
 import {
+  createMemberProfileInFirestore,
   deleteManualCertificateFromFirestore,
   emitAdminAlertToFirestore,
   fetchDashboardFromFirestore,
@@ -103,8 +104,12 @@ function deriveMemberNumber(uid: string): string {
     hash ^= uid.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const num = 10000000 + (Math.abs(hash) % 89999999);
-  return String(num);
+  const num = 1000000 + (Math.abs(hash) % 8999999);
+  return `HR${num}`;
+}
+
+function generateRandomHrStudentId(): string {
+  return `HR${1000000 + secureRandomInt(9000000)}`;
 }
 
 function randomSixDigits(): string {
@@ -448,7 +453,30 @@ async function resolveCurrentStaticUser(
   };
 }
 
-function tryBuildAutoCertificate(
+async function generateUniqueClientCertId(existingCerts: Certificate[]): Promise<string> {
+  const used = new Set(existingCerts.map((c) => c.id.trim().toUpperCase()));
+  const year = new Date().getFullYear();
+  for (let i = 0; i < 12; i += 1) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const candidate = `HR-${year}-${hex}`;
+    if (used.has(candidate)) continue;
+    try {
+      const reg = await verifyCertificateInRegistry(candidate);
+      if (reg.found) {
+        used.add(candidate);
+        continue;
+      }
+    } catch {
+      // Fall back to cryptographic uniqueness if offline
+    }
+    return candidate;
+  }
+  return `HR-${year}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+async function tryBuildAutoCertificate(
   user: PublicUser,
   course: ServerCourse,
   dash: {
@@ -457,7 +485,7 @@ function tryBuildAutoCertificate(
     quizLocks: QuizLockRecord[];
     certificates: Certificate[];
   },
-): Certificate | null {
+): Promise<Certificate | null> {
   const locked = dash.quizLocks.some(
     (l) => l.status === 'locked' && (l.courseId === course.id || l.quizId === course.quizId),
   );
@@ -485,9 +513,9 @@ function tryBuildAutoCertificate(
     .sort((a, b) => b.scorePercent - a.scorePercent)[0];
   if (!passingAttempt) return null;
 
-  const year = new Date().getFullYear();
+  const certId = await generateUniqueClientCertId(dash.certificates);
   return {
-    id: `LVK-${year}-${randomSixDigits()}`,
+    id: certId,
     userId: user.id,
     memberNumber: user.memberNumber,
     recipientName: user.name,
@@ -502,7 +530,7 @@ function tryBuildAutoCertificate(
   };
 }
 
-function tryBuildAutoLessonCertificate(
+async function tryBuildAutoLessonCertificate(
   user: PublicUser,
   course: ServerCourse,
   lesson: ServerCourse['lessons'][number],
@@ -512,7 +540,7 @@ function tryBuildAutoLessonCertificate(
     quizLocks: QuizLockRecord[];
     certificates: Certificate[];
   },
-): { certificate: Certificate; isNew: boolean } | null {
+): Promise<{ certificate: Certificate; isNew: boolean } | null> {
   const lessonQuizId = lesson.lessonQuizId || `lquiz-${course.id}--${lesson.id}`;
   const locked = dash.quizLocks.some(
     (l) =>
@@ -544,11 +572,11 @@ function tryBuildAutoLessonCertificate(
 
   if (!completedQuizzes.includes(lesson.id) && !passingAttempt) return null;
 
-  const year = new Date().getFullYear();
+  const certId = await generateUniqueClientCertId(dash.certificates);
   return {
     isNew: true,
     certificate: {
-      id: `LVK-${year}-${randomSixDigits()}`,
+      id: certId,
       userId: user.id,
       memberNumber: user.memberNumber,
       recipientName: user.name,
@@ -938,7 +966,7 @@ export async function handleStaticApiFallback<T>(
       enrollment.completedLessonIds.push(lesson.id);
     }
     enrollment.lastAccessedAt = nowIso;
-    const autoCert = tryBuildAutoCertificate(user, course, dash);
+    const autoCert = await tryBuildAutoCertificate(user, course, dash);
     if (autoCert) {
       dash.certificates.unshift(autoCert);
     }
@@ -984,7 +1012,7 @@ export async function handleStaticApiFallback<T>(
       enrollment.completedCodingIds.push(exerciseId);
     }
     enrollment.lastAccessedAt = nowIso;
-    const autoCert = tryBuildAutoCertificate(user, course, dash);
+    const autoCert = await tryBuildAutoCertificate(user, course, dash);
     if (autoCert) {
       dash.certificates.unshift(autoCert);
     }
@@ -1089,7 +1117,7 @@ export async function handleStaticApiFallback<T>(
     if (existing) {
       return { certificate: existing } as T;
     }
-    const issued = tryBuildAutoCertificate(user, course, dash);
+    const issued = await tryBuildAutoCertificate(user, course, dash);
     if (!issued) {
       throw new ApiError(
         'Complete all 20 lessons, pass all 20 separate lesson quizzes, pass the Course Mastery Exam (70%+), and finish any coding labs to claim your full-course certificate.',
@@ -1132,7 +1160,7 @@ export async function handleStaticApiFallback<T>(
         403,
       );
     }
-    const res = tryBuildAutoLessonCertificate(user, course, lesson, dash);
+    const res = await tryBuildAutoLessonCertificate(user, course, lesson, dash);
     if (!res) {
       throw new ApiError(
         `Pass the Lesson Quiz for "${lesson.title}" (75%+) to claim its separate Verified certificate.`,
@@ -1354,7 +1382,7 @@ async function gradeStaticQuizSubmission<T>({
   const targetCourse = course || SEED_COURSES.find((c) => c.id === quiz.courseId);
   const lessonCertRes =
     passed && quiz.scope === 'lesson' && targetCourse && lesson
-      ? tryBuildAutoLessonCertificate(user, targetCourse, lesson, dash)
+      ? await tryBuildAutoLessonCertificate(user, targetCourse, lesson, dash)
       : null;
   if (lessonCertRes?.isNew) {
     dash.certificates.unshift(lessonCertRes.certificate);
@@ -1367,7 +1395,7 @@ async function gradeStaticQuizSubmission<T>({
     });
   }
   const autoIssuedCourseCertificate =
-    passed && targetCourse ? tryBuildAutoCertificate(user, targetCourse, dash) : null;
+    passed && targetCourse ? await tryBuildAutoCertificate(user, targetCourse, dash) : null;
   if (autoIssuedCourseCertificate) {
     dash.certificates.unshift(autoIssuedCourseCertificate);
     void emitAdminAlertToFirestore(fbUser, {
@@ -1667,12 +1695,87 @@ async function handleStaticAdminRoutes<T>(
     return { member: { ...targetMember, accountStatus: nextStatus } } as T;
   }
 
+  if (method === 'POST' && pathname === '/api/admin/members') {
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+    const phoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim().slice(0, 30) : '';
+    const schoolName = typeof body.schoolName === 'string' ? body.schoolName.trim().slice(0, 140) : '';
+    const districtName = typeof body.districtName === 'string' ? body.districtName.trim().slice(0, 140) : '';
+    if (name.length < 2) throw new ApiError('Full name is required (at least 2 characters).', 400);
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('A valid email address is required.', 400);
+    if (allUsers.some((m) => m.email.toLowerCase() === email)) {
+      throw new ApiError('A member account with that email already exists.', 409);
+    }
+    const rawId = typeof body.memberNumber === 'string' ? body.memberNumber.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase() : '';
+    const memberNumber = rawId || generateRandomHrStudentId();
+    if (!/^HR[A-Z0-9_-]{2,18}$/.test(memberNumber)) {
+      throw new ApiError('Heurama Student ID must start with HR followed by 2-18 letters, numbers, hyphens, or underscores.', 400);
+    }
+    if (allUsers.some((m) => (m.memberNumber || '').toUpperCase() === memberNumber)) {
+      throw new ApiError(`Student ID ${memberNumber} is already assigned to another member.`, 409);
+    }
+    const selectedSections = Array.isArray(body.selectedSections)
+      ? body.selectedSections.filter((s): s is ProgramTrack => VALID_TRACKS.includes(s as ProgramTrack))
+      : ['healthcare' as ProgramTrack];
+    const trackInterest =
+      typeof body.trackInterest === 'string' && VALID_TRACKS.includes(body.trackInterest as ProgramTrack)
+        ? (body.trackInterest as ProgramTrack)
+        : selectedSections[0] || 'healthcare';
+    const newId = `u-${Date.now()}-${secureRandomInt(9999)}`;
+    const nowIso = new Date().toISOString();
+    await createMemberProfileInFirestore({
+      id: newId,
+      memberNumber,
+      name,
+      email,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      ...(districtName ? { districtName } : {}),
+      trackInterest,
+      selectedSections: selectedSections.length > 0 ? selectedSections : [trackInterest],
+    });
+    const createdMember: PublicUser = {
+      id: newId,
+      memberNumber,
+      name,
+      email,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      ...(districtName ? { districtName } : {}),
+      role: 'student',
+      permissions: [],
+      accountStatus: 'active',
+      trackInterest,
+      selectedSections: selectedSections.length > 0 ? selectedSections : [trackInterest],
+      dismissedAnnouncementIds: [],
+      bio: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    return { member: createdMember } as T;
+  }
+
   if (method === 'PATCH' && pathname.startsWith('/api/admin/members/') && pathname.endsWith('/profile')) {
     const uid = decodeSlugSafe(pathname.slice('/api/admin/members/'.length, -'/profile'.length));
     const targetMember = allUsers.find((m) => m.id === uid);
     if (!targetMember) throw new ApiError('Member not found.', 404);
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : targetMember.name;
     const schoolName = typeof body.schoolName === 'string' ? body.schoolName.trim().slice(0, 140) : targetMember.schoolName;
+    const districtName = typeof body.districtName === 'string' ? body.districtName.trim().slice(0, 140) : targetMember.districtName;
+    const phoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim().slice(0, 30) : targetMember.phoneNumber;
+    let memberNumber = targetMember.memberNumber;
+    if (body.regenerateMemberId === true) {
+      memberNumber = generateRandomHrStudentId();
+    } else if (typeof body.memberNumber === 'string' && body.memberNumber.trim()) {
+      const normalized = body.memberNumber.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+      if (!/^HR[A-Z0-9_-]{2,18}$/.test(normalized)) {
+        throw new ApiError('Heurama Student ID must start with HR followed by 2-18 letters, numbers, hyphens, or underscores.', 400);
+      }
+      if (allUsers.some((m) => m.id !== uid && (m.memberNumber || '').toUpperCase() === normalized)) {
+        throw new ApiError(`Student ID ${normalized} is already assigned to another member.`, 409);
+      }
+      memberNumber = normalized;
+    }
     const selectedSections = Array.isArray(body.selectedSections)
       ? body.selectedSections.filter((s): s is ProgramTrack => VALID_TRACKS.includes(s as ProgramTrack))
       : targetMember.selectedSections;
@@ -1680,8 +1783,18 @@ async function handleStaticAdminRoutes<T>(
       typeof body.trackInterest === 'string' && VALID_TRACKS.includes(body.trackInterest as ProgramTrack)
         ? (body.trackInterest as ProgramTrack)
         : selectedSections[0] || targetMember.trackInterest;
-    await syncMemberMutationToFirestore(uid, { name, schoolName, trackInterest, selectedSections });
-    return { member: { ...targetMember, name, schoolName, trackInterest, selectedSections } } as T;
+    await syncMemberMutationToFirestore(uid, {
+      name,
+      memberNumber,
+      phoneNumber,
+      schoolName,
+      districtName,
+      trackInterest,
+      selectedSections,
+    });
+    return {
+      member: { ...targetMember, name, memberNumber, phoneNumber, schoolName, districtName, trackInterest, selectedSections },
+    } as T;
   }
 
   if (method === 'PATCH' && pathname.startsWith('/api/admin/members/') && pathname.endsWith('/role')) {

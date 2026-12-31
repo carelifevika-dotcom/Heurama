@@ -412,6 +412,7 @@ export interface DatabaseState {
   quizLocks: QuizLockRecord[];
   flashcardReviews: FlashcardReviewRecord[];
   certificates: Certificate[];
+  usedCertificateIds?: string[];
   manualCertificates: ManualCertificateRecord[];
   announcements: Announcement[];
   contactSubmissions: ContactSubmission[];

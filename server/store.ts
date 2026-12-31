@@ -112,25 +112,67 @@ export function saveQuizSessions<T>(sessions: Record<string, T>): void {
 
 let cachedState: DatabaseState | null = null;
 
+export const RESERVED_SYSTEM_MEMBER_NUMBERS = new Set(['0000001', '0000002', 'HR0000001', 'HR0000002']);
+
+export function normalizeHeuramaStudentId(raw: string): string {
+  return raw.trim().replace(/^#+/, '').replace(/\s+/g, '').toUpperCase();
+}
+
+export function isValidHeuramaStudentId(id: string): boolean {
+  return /^HR[A-Z0-9_-]{2,18}$/.test(id);
+}
+
 export function generateUniqueNumericMemberId(
   existingUsers: UserRecord[],
   usedMemberNumbers: string[] = [],
 ): string {
   const used = new Set<string>([
-    ...usedMemberNumbers,
-    ...existingUsers.map((u) => u.memberNumber),
-    '0000001',
-    '0000002',
+    ...usedMemberNumbers.map((n) => n.toUpperCase()),
+    ...existingUsers.map((u) => (u.memberNumber || '').toUpperCase()),
+    ...RESERVED_SYSTEM_MEMBER_NUMBERS,
   ]);
-  for (let i = 0; i < 80; i += 1) {
-    const candidate = String(crypto.randomInt(1000000, 9999999));
+  for (let i = 0; i < 100; i += 1) {
+    const candidate = `HR${crypto.randomInt(1000000, 9999999)}`;
     if (!used.has(candidate)) {
       usedMemberNumbers.push(candidate);
       return candidate;
     }
   }
-  const fallback = String(Date.now()).slice(-8);
+  const fallback = `HR${String(Date.now()).slice(-7)}`;
   usedMemberNumbers.push(fallback);
+  return fallback;
+}
+
+export function collectUsedCertificateIds(db: DatabaseState): Set<string> {
+  const used = new Set<string>();
+  for (const id of db.usedCertificateIds || []) {
+    if (typeof id === 'string' && id.trim()) used.add(id.trim().toUpperCase());
+  }
+  for (const cert of db.certificates || []) {
+    if (cert?.id) used.add(cert.id.trim().toUpperCase());
+  }
+  for (const m of db.manualCertificates || []) {
+    if (m?.id) used.add(m.id.trim().toUpperCase());
+  }
+  return used;
+}
+
+export function generateUniqueCertificateId(db: DatabaseState): string {
+  if (!Array.isArray(db.usedCertificateIds)) {
+    db.usedCertificateIds = [];
+  }
+  const used = collectUsedCertificateIds(db);
+  const year = new Date().getFullYear();
+  for (let i = 0; i < 100; i += 1) {
+    const token = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const candidate = `HR-${year}-${token}`;
+    if (!used.has(candidate)) {
+      db.usedCertificateIds.push(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `HR-${year}-${Date.now().toString(36).toUpperCase()}`;
+  db.usedCertificateIds.push(fallback);
   return fallback;
 }
 
@@ -164,6 +206,31 @@ export function loadDatabase(): DatabaseState {
           parsed.usedMemberNumbers = [];
           modified = true;
         }
+        if (!Array.isArray(parsed.usedCertificateIds)) {
+          parsed.usedCertificateIds = [];
+          modified = true;
+        }
+        const knownCertIds = new Set(parsed.usedCertificateIds.map((c) => c.toUpperCase()));
+        for (const cert of parsed.certificates || []) {
+          if (cert?.id) {
+            const upper = cert.id.trim().toUpperCase();
+            if (!knownCertIds.has(upper)) {
+              knownCertIds.add(upper);
+              parsed.usedCertificateIds.push(upper);
+              modified = true;
+            }
+          }
+        }
+        for (const m of parsed.manualCertificates || []) {
+          if (m?.id) {
+            const upper = m.id.trim().toUpperCase();
+            if (!knownCertIds.has(upper)) {
+              knownCertIds.add(upper);
+              parsed.usedCertificateIds.push(upper);
+              modified = true;
+            }
+          }
+        }
         if (!parsed.adminCredential) {
           parsed.adminCredential = structuredClone(DEFAULT_ADMIN_CREDENTIAL);
           modified = true;
@@ -179,6 +246,41 @@ export function loadDatabase(): DatabaseState {
         for (const u of parsed.users) {
           if (!u.memberNumber) {
             u.memberNumber = generateUniqueNumericMemberId(parsed.users, parsed.usedMemberNumbers);
+            modified = true;
+          } else if (
+            !RESERVED_SYSTEM_MEMBER_NUMBERS.has(u.memberNumber) &&
+            !u.memberNumber.toUpperCase().startsWith('HR')
+          ) {
+            const oldNum = u.memberNumber;
+            const stripped = oldNum.replace(/^LVK?-?/i, '').replace(/[^A-Z0-9_-]/gi, '').toUpperCase();
+            let candidate = stripped.length >= 2 ? `HR${stripped}`.slice(0, 20) : generateUniqueNumericMemberId(parsed.users, parsed.usedMemberNumbers);
+            if (!isValidHeuramaStudentId(candidate)) {
+              candidate = generateUniqueNumericMemberId(parsed.users, parsed.usedMemberNumbers);
+            }
+            u.memberNumber = candidate;
+            if (!parsed.usedMemberNumbers.includes(candidate)) {
+              parsed.usedMemberNumbers.push(candidate);
+            }
+            for (const cert of parsed.certificates || []) {
+              if (cert.userId === u.id || cert.memberNumber === oldNum) {
+                cert.memberNumber = candidate;
+              }
+            }
+            for (const lock of parsed.quizLocks || []) {
+              if (lock.userId === u.id || lock.memberNumber === oldNum) {
+                if (lock.memberNumber && lock.memberNumber !== candidate) {
+                  lock.previousMemberNumbers = Array.from(
+                    new Set([...(lock.previousMemberNumbers || []), lock.memberNumber]),
+                  );
+                }
+                lock.memberNumber = candidate;
+              }
+            }
+            for (const sub of parsed.codingSubmissions || []) {
+              if (sub.userId === u.id || sub.memberNumber === oldNum) {
+                sub.memberNumber = candidate;
+              }
+            }
             modified = true;
           } else if (!parsed.usedMemberNumbers.includes(u.memberNumber)) {
             parsed.usedMemberNumbers.push(u.memberNumber);

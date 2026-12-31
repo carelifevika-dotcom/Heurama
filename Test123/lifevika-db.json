@@ -1,8 +1,32 @@
 {
   "users": [
     {
+      "id": "u-lifevika-test",
+      "memberNumber": "HR5360455",
+      "name": "LifeVika",
+      "email": "lifevikasupport@gmail.com",
+      "schoolName": "HVS",
+      "districtName": "HVS",
+      "passwordHash": "d11d0e06a9003509df83b95f2c0f3fc4aa6c81a0d7693fe7e9b0bcaada740ff34de3cc444195ef6cd0e7f6115a79a53863c9be84daca15d748fb26601e67d9de",
+      "salt": "76e919a242888a5d5365adfb582d77c6",
+      "hasCustomPassword": false,
+      "role": "student",
+      "permissions": [],
+      "accountStatus": "active",
+      "trackInterest": "healthcare",
+      "selectedSections": [
+        "healthcare",
+        "business",
+        "computer-science"
+      ],
+      "dismissedAnnouncementIds": [],
+      "bio": "Test member account",
+      "createdAt": "2026-12-31T04:32:36.032Z",
+      "updatedAt": "2026-12-31T04:32:36.032Z"
+    },
+    {
       "id": "u-alumni-2026418",
-      "memberNumber": "2026418",
+      "memberNumber": "HR2026418",
       "name": "Maya Patel",
       "email": "maya.patel@lifevika.org",
       "passwordHash": "85637c138965a8c998e3a6cebca3cf9fec1e1c8351077cb9237f2c830ed5b6025de9b3d6d765f95b98354f863cb15974914a2aecc531f49335320d85f1d8dab4",
@@ -23,7 +47,9 @@
     }
   ],
   "usedMemberNumbers": [
-    "2026418"
+    "2026418",
+    "HR2026418",
+    "HR5360455"
   ],
   "staffAccounts": [],
   "adminCredential": {
@@ -4100,6 +4126,20 @@
   ],
   "enrollments": [
     {
+      "id": "enr-lifevika-course-hc-fundamentals",
+      "userId": "u-lifevika-test",
+      "courseId": "course-hc-fundamentals",
+      "enrolledAt": "2026-12-31T04:32:36.032Z",
+      "completedLessonIds": [
+        "les-hc-1"
+      ],
+      "completedLessonQuizIds": [
+        "les-hc-1"
+      ],
+      "completedCodingIds": [],
+      "lastAccessedAt": "2026-12-31T04:32:36.032Z"
+    },
+    {
       "id": "enr-hc-2026418",
       "userId": "u-alumni-2026418",
       "courseId": "course-hc-fundamentals",
@@ -4154,6 +4194,22 @@
   ],
   "codingSubmissions": [],
   "quizAttempts": [
+    {
+      "id": "att-lifevika-les-hc-1",
+      "userId": "u-lifevika-test",
+      "quizId": "lquiz-course-hc-fundamentals--les-hc-1",
+      "quizTitle": "Foundations of Patient-Centered Care & Care Delivery Levels — Lesson Quiz",
+      "courseId": "course-hc-fundamentals",
+      "scope": "lesson",
+      "lessonId": "les-hc-1",
+      "lessonTitle": "Foundations of Patient-Centered Care & Care Delivery Levels",
+      "scorePercent": 93,
+      "correctCount": 14,
+      "totalQuestions": 15,
+      "passed": true,
+      "invalidated": false,
+      "submittedAt": "2026-12-31T04:32:36.032Z"
+    },
     {
       "id": "qa-hc-mastery-2026418",
       "userId": "u-alumni-2026418",
@@ -5516,9 +5572,25 @@
   "quizLocks": [],
   "certificates": [
     {
+      "id": "HR-2026-1233C3A9",
+      "userId": "u-lifevika-test",
+      "memberNumber": "HR5360455",
+      "recipientName": "LifeVika",
+      "recipientEmail": "lifevikasupport@gmail.com",
+      "courseId": "course-hc-fundamentals",
+      "courseTitle": "Healthcare Fundamentals & Clinical Systems",
+      "track": "healthcare",
+      "quizScorePercent": 93,
+      "issuedAt": "2026-12-31T04:32:36.032Z",
+      "status": "active",
+      "certificateScope": "lesson",
+      "lessonId": "les-hc-1",
+      "lessonTitle": "Foundations of Patient-Centered Care & Care Delivery Levels"
+    },
+    {
       "id": "LVK-2026-418920",
       "userId": "u-alumni-2026418",
-      "memberNumber": "2026418",
+      "memberNumber": "HR2026418",
       "recipientName": "Maya Patel",
       "recipientEmail": "maya.patel@lifevika.org",
       "courseId": "course-hc-fundamentals",
@@ -5558,5 +5630,9 @@
   "contactSubmissions": [],
   "auditLogs": [],
   "manualCertificates": [],
-  "flashcardReviews": []
+  "flashcardReviews": [],
+  "usedCertificateIds": [
+    "LVK-2026-418920",
+    "HR-2026-1233C3A9"
+  ]
 }
